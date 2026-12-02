@@ -110,7 +110,7 @@ This repo includes [`render.yaml`](./render.yaml) and [`apps/mobile/eas.json`](.
    - When prompted for `MONGODB_URI`, paste your Atlas `/bulkup_prod` connection string.
    - Every push/merge to `main` automatically rebuilds `@bulkup/shared` + `apps/server` and redeploys.
 3. **Point Mobile App to Cloud Backend:**
-   - Copy `apps/mobile/.env.example` to `apps/mobile/.env` and set `EXPO_PUBLIC_API_URL` to your Render URL (`https://<your-service>.onrender.com`), or update the URL in [`apps/mobile/eas.json`](./apps/mobile/eas.json) and build an Android APK via `eas build --platform android --profile preview`.
+   - Copy `apps/mobile/.env.example` to `apps/mobile/.env` and uncomment `EXPO_PUBLIC_API_URL=https://bulkup-yswt.onrender.com` (or update [`apps/mobile/eas.json`](./apps/mobile/eas.json) and build an Android APK via `eas build --platform android --profile preview`).
 
 ---
 

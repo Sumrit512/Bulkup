@@ -14,13 +14,13 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://cartpool-server.onrender.com"
+        "EXPO_PUBLIC_API_URL": "https://bulkup-yswt.onrender.com"
       }
     },
     "production": {
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://cartpool-server.onrender.com"
+        "EXPO_PUBLIC_API_URL": "https://bulkup-yswt.onrender.com"
       }
     }
   }
