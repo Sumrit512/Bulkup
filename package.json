@@ -19,7 +19,7 @@
     "lint": "npm run lint --workspaces --if-present"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": "22.x"
   },
   "keywords": [
     "cart-pooling",
