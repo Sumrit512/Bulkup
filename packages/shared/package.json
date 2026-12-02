@@ -1,0 +1,14 @@
+{
+  "name": "@bulkup/shared",
+  "version": "1.0.0",
+  "description": "Shared models, types and constants for CartPool / BulkUp",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3"
+  }
+}

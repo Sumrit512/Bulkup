@@ -1,0 +1,34 @@
+{
+  "name": "bulkup-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hyperlocal cart-pooling app for Blinkit, Zepto, and Zomato",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev --workspace=server",
+    "dev:mobile": "npm run start --workspace=mobile",
+    "dev:mobile:clear": "npm run start --workspace=mobile -- --clear",
+    "dev:web": "npm run web --workspace=mobile",
+    "build:shared": "npm run build --workspace=@bulkup/shared",
+    "build:server": "npm run build:shared && npm run build --workspace=server",
+    "start:server": "npm run start --workspace=server",
+    "typecheck": "npx tsc --noEmit --project packages/shared/tsconfig.json && npx tsc --noEmit --project apps/server/tsconfig.json && npx tsc --noEmit --project apps/mobile/tsconfig.json",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "cart-pooling",
+    "hyperlocal",
+    "blinkit",
+    "zepto",
+    "zomato",
+    "react-native"
+  ],
+  "author": "",
+  "license": "MIT"
+}

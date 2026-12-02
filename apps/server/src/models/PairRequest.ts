@@ -1,0 +1,41 @@
+import mongoose, { Schema, Document } from 'mongoose';
+import { PairRequest } from '@bulkup/shared';
+
+export interface PairRequestDocument extends Document, Omit<PairRequest, 'id'> {}
+
+const PairRequestSchema = new Schema(
+  {
+    pingId: { type: Schema.Types.ObjectId, ref: 'Ping', required: true, index: true },
+    requesterId: { type: String, required: true, index: true },
+    requesterName: { type: String, required: true },
+    requesterAvatar: { type: String },
+    targetUserId: { type: String, required: true, index: true },
+    targetUserName: { type: String },
+    targetUserAvatar: { type: String },
+    platform: {
+      type: String,
+      enum: ['blinkit', 'zepto', 'zomato'],
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['pending', 'accepted', 'declined', 'completed'],
+      default: 'pending',
+      index: true,
+    },
+    message: { type: String, default: '' },
+  },
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (_doc, ret: any) => {
+        ret.id = ret._id.toString();
+        delete ret._id;
+        delete ret.__v;
+        return ret;
+      },
+    },
+  }
+);
+
+export const PairRequestModel = mongoose.model<PairRequestDocument>('PairRequest', PairRequestSchema);

@@ -1,0 +1,18 @@
+# Render Blueprint for CartPool (BulkUp) Backend
+# Docs: https://render.com/docs/blueprint-spec
+# Note: Build runs from repo root so the @bulkup/shared workspace compiles before apps/server.
+
+services:
+  - type: web
+    name: cartpool-server
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build:shared && npm run build --workspace=server
+    startCommand: npm run start --workspace=server
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false # Enter your MongoDB Atlas production URI (e.g. .../bulkup_prod) in Render Dashboard
