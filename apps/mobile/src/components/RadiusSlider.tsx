@@ -25,11 +25,14 @@ const PRESETS = [
   { label: '1 km', value: 1000 },
 ];
 
+const THUMB = 24;
+const THUMB_RING = 36;
+
 export const RadiusSlider: React.FC<RadiusSliderProps> = ({
   radiusMeters,
   onChangeRadius,
 }) => {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [trackWidth, setTrackWidth] = useState<number>(300);
   const [showPresets, setShowPresets] = useState(false);
   const startRadiusRef = useRef<number>(radiusMeters);
@@ -121,31 +124,34 @@ export const RadiusSlider: React.FC<RadiusSliderProps> = ({
           }}
           {...panResponder.panHandlers}
         >
-          <View style={[styles.trackBackground, { backgroundColor: colors.surfaceLight }]}>
+          <View style={[styles.trackBackground, { backgroundColor: colors.surfaceBorder }]}>
             <View
               style={[
                 styles.trackFill,
-                {
-                  width: `${percentage}%`,
-                  backgroundColor: colors.primaryAccent,
-                  shadowColor: colors.primaryAccent,
-                },
+                { width: `${percentage}%`, backgroundColor: colors.primaryAccent },
               ]}
             />
           </View>
+          {/* Thumb: 24px knob with an accentGlow ring */}
           <View
+            pointerEvents="none"
             style={[
-              styles.thumbIndicator,
+              styles.thumbRing,
               {
                 left: `${percentage}%`,
-                transform: [{ translateX: -10 }],
-                backgroundColor: isDark ? '#FFFFFF' : colors.surface,
-                borderColor: colors.primaryAccent,
-                shadowColor: colors.primaryAccent,
+                transform: [{ translateX: -THUMB_RING / 2 }],
+                backgroundColor: colors.accentGlow,
               },
             ]}
           >
-            <View style={[styles.thumbCenterDot, { backgroundColor: colors.primaryAccent }]} />
+            <View
+              style={[
+                styles.thumb,
+                { backgroundColor: colors.surface, borderColor: colors.primaryAccent },
+              ]}
+            >
+              <View style={[styles.thumbCenterDot, { backgroundColor: colors.primaryAccent }]} />
+            </View>
           </View>
         </View>
 
@@ -255,20 +261,22 @@ const styles = StyleSheet.create({
   trackFill: {
     height: 6,
     borderRadius: 3,
-    shadowOpacity: 0.8,
-    shadowRadius: 6,
   },
-  thumbIndicator: {
+  thumbRing: {
     position: 'absolute',
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
+    width: THUMB_RING,
+    height: THUMB_RING,
+    borderRadius: THUMB_RING / 2,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowOpacity: 1,
-    shadowRadius: 8,
-    elevation: 4,
+  },
+  thumb: {
+    width: THUMB,
+    height: THUMB,
+    borderRadius: THUMB / 2,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   thumbCenterDot: {
     width: 6,
