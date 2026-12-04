@@ -40,3 +40,6 @@ export const cardStyle = (colors: ThemeColors): ViewStyle => ({
         elevation: 2,
       }),
 });
+
+/** Neutral modal scrim (not platform-specific). */
+export const SCRIM = 'rgba(0, 0, 0, 0.6)';

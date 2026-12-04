@@ -1,18 +1,11 @@
 import React from 'react';
-import {
-  Modal,
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform as RNPlatform,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { useLocation } from '../context/LocationContext';
-import { RADIUS, SPACING } from '../theme/colors';
+import { DARK_COLORS, LIGHT_COLORS } from '../theme/colors';
+import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
+import { Sheet, SheetLabel } from './Sheet';
 import { SettingsIcon, LightningIcon } from './AppIcons';
 import { API_BASE_URL } from '../services/api';
 
@@ -42,339 +35,183 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose();
   };
 
-  return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={RNPlatform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.overlay}
+  const renderThemeCard = (mode: 'dark' | 'light') => {
+    const selected = themeMode === mode;
+    const base = mode === 'dark' ? DARK_COLORS : LIGHT_COLORS;
+    return (
+      <TouchableOpacity
+        style={[
+          styles.themeCard,
+          {
+            backgroundColor: selected ? colors.sageSurface : colors.surfaceLight,
+            borderColor: selected ? colors.primaryAccent : colors.surfaceBorder,
+          },
+        ]}
+        onPress={() => setThemeMode(mode)}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
       >
-        <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-          <View style={[styles.handleBar, { backgroundColor: colors.surfaceBorder }]} />
-
-          {/* Header */}
-          <View style={styles.header}>
-            <View>
-              <View style={styles.sheetTitleRow}>
-                <SettingsIcon size={20} color={isDark ? '#FFFFFF' : colors.accentText} />
-                <Text style={[styles.sheetTitle, { color: colors.textPrimary }]}>
-                  Settings & Controls
-                </Text>
-              </View>
-              <Text style={[styles.sheetSubtitle, { color: colors.textSecondary }]}>
-                Customize theme, seed test carts, and manage app
-              </Text>
+        <View style={styles.themeHeader}>
+          <Text style={styles.themeEmoji}>{mode === 'dark' ? '🌙' : '☀️'}</Text>
+          {selected && (
+            <View style={[styles.activeCheck, { backgroundColor: colors.primaryAccent }]}>
+              <Text style={[styles.activeCheckText, { color: colors.buttonText }]}>✓</Text>
             </View>
-            <TouchableOpacity
-              onPress={onClose}
-              style={[styles.closeBtn, { backgroundColor: colors.surfaceLight }]}
-            >
-              <Text style={[styles.closeText, { color: colors.textSecondary }]}>✕</Text>
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView showsVerticalScrollIndicator={false} style={styles.content}>
-            {/* 1. Theme Mode: Sage & Stone */}
-            <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
-              THEME APPEARANCE (SAGE & STONE)
-            </Text>
-            <View style={styles.themeRow}>
-              {/* Dark Theme Option */}
-              <TouchableOpacity
-                style={[
-                  styles.themeCard,
-                  { backgroundColor: colors.surfaceLight, borderColor: isDark ? colors.primaryAccent : 'transparent' },
-                  isDark && { borderWidth: 2, backgroundColor: colors.sageSurface },
-                ]}
-                onPress={() => setThemeMode('dark')}
-                activeOpacity={0.8}
-              >
-                <View style={styles.themeHeader}>
-                  <Text style={styles.themeEmoji}>🌙</Text>
-                  {isDark && (
-                    <View style={[styles.activeCheck, { backgroundColor: colors.primaryAccent }]}>
-                      <Text style={[styles.activeCheckText, { color: colors.buttonText }]}>✓</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={[styles.themeTitle, { color: colors.textPrimary }]}>Sage Dark</Text>
-                <Text style={[styles.themeDesc, { color: colors.textSecondary }]}>
-                  Volcanic basalt stone & glowing herbal sage
-                </Text>
-                <View style={styles.palettePreview}>
-                  <View style={[styles.colorDot, { backgroundColor: '#181A18' }]} />
-                  <View style={[styles.colorDot, { backgroundColor: '#222521' }]} />
-                  <View style={[styles.colorDot, { backgroundColor: '#84A98C' }]} />
-                </View>
-              </TouchableOpacity>
-
-              {/* Light Theme Option */}
-              <TouchableOpacity
-                style={[
-                  styles.themeCard,
-                  { backgroundColor: colors.surfaceLight, borderColor: !isDark ? colors.primaryAccent : 'transparent' },
-                  !isDark && { borderWidth: 2, backgroundColor: colors.sageSurface },
-                ]}
-                onPress={() => setThemeMode('light')}
-                activeOpacity={0.8}
-              >
-                <View style={styles.themeHeader}>
-                  <Text style={styles.themeEmoji}>☀️</Text>
-                  {!isDark && (
-                    <View style={[styles.activeCheck, { backgroundColor: colors.primaryAccent }]}>
-                      <Text style={[styles.activeCheckText, { color: colors.buttonText }]}>✓</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={[styles.themeTitle, { color: colors.textPrimary }]}>Sage Light</Text>
-                <Text style={[styles.themeDesc, { color: colors.textSecondary }]}>
-                  Warm limestone alabaster & deep forest sage
-                </Text>
-                <View style={styles.palettePreview}>
-                  <View style={[styles.colorDot, { backgroundColor: '#F5F6F2' }]} />
-                  <View style={[styles.colorDot, { backgroundColor: '#FFFFFF' }]} />
-                  <View style={[styles.colorDot, { backgroundColor: '#4D7858' }]} />
-                </View>
-              </TouchableOpacity>
-            </View>
-
-            {/* 2. Instant Demo Controls */}
-            <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
-              TESTING & DEMO CONTROLS
-            </Text>
-            <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}
-              onPress={handleSeed}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.actionIconCircle, { backgroundColor: colors.sageSurface }]}>
-                <LightningIcon size={18} color={isDark ? '#FFFFFF' : colors.accentText} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
-                  Seed 6 Test Carts Nearby
-                </Text>
-                <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
-                  Populate Blinkit, Zepto, and Zomato orders around your coordinates (45m - 750m)
-                </Text>
-              </View>
-              <Text style={[styles.actionArrow, { color: colors.accentText }]}>Run ➤</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}
-              onPress={handleRefreshGps}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.actionIconCircle, { backgroundColor: colors.sageSurface }]}>
-                <Text style={styles.actionIcon}>🛰️</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
-                  Re-fetch Live Device GPS
-                </Text>
-                <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
-                  Currently: {addressName}
-                </Text>
-              </View>
-              <Text style={[styles.actionArrow, { color: colors.accentText }]}>Sync ➤</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}
-              onPress={() => {
-                onClose();
-                onOpenLocationPicker();
-              }}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.actionIconCircle, { backgroundColor: colors.sageSurface }]}>
-                <Text style={styles.actionIcon}>📍</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
-                  Change Search Location
-                </Text>
-                <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
-                  Search any neighborhood or choose popular city hubs
-                </Text>
-              </View>
-              <Text style={[styles.actionArrow, { color: colors.accentText }]}>Edit ➤</Text>
-            </TouchableOpacity>
-
-            {/* 3. App Info */}
-            <View style={[styles.infoBox, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}>
-              <Text style={[styles.infoTitle, { color: colors.accentText }]}>
-                🛒 CartPool • Hyperlocal Cart-Pooling
-              </Text>
-              <Text style={[styles.infoDesc, { color: colors.textSecondary }]}>
-                Combined quick-commerce order pooling for Blinkit, Zepto, and Zomato.
-                Active nearby carts: {pings.length}{'\n'}
-                Backend: {API_BASE_URL}
-              </Text>
-            </View>
-          </ScrollView>
+          )}
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        <Text style={[styles.themeTitle, { color: colors.textPrimary }]}>
+          {mode === 'dark' ? 'Dark' : 'Light'}
+        </Text>
+        <View style={styles.palettePreview}>
+          {[base.background, base.surface, base.primaryAccent].map((c, i) => (
+            <View key={i} style={[styles.colorDot, { backgroundColor: c, borderColor: colors.surfaceBorder }]} />
+          ))}
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderAction = (
+    icon: React.ReactNode,
+    title: string,
+    desc: string,
+    cta: string,
+    onPress: () => void
+  ) => (
+    <TouchableOpacity
+      style={[styles.actionCard, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}
+      onPress={onPress}
+      activeOpacity={0.7}
+    >
+      <View style={[styles.actionIconCircle, { backgroundColor: colors.sageSurface }]}>{icon}</View>
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>{title}</Text>
+        <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>{desc}</Text>
+      </View>
+      <Text style={[styles.actionArrow, { color: colors.accentText }]}>{cta}</Text>
+    </TouchableOpacity>
+  );
+
+  return (
+    <Sheet
+      visible={visible}
+      onClose={onClose}
+      title="Settings"
+      subtitle="Theme, test carts and location"
+      titleIcon={<SettingsIcon size={20} color={isDark ? '#FFFFFF' : colors.accentText} />}
+    >
+      <SheetLabel first>Appearance</SheetLabel>
+      <View style={styles.themeRow}>
+        {renderThemeCard('dark')}
+        {renderThemeCard('light')}
+      </View>
+
+      <SheetLabel>Testing & demo controls</SheetLabel>
+      {renderAction(
+        <LightningIcon size={18} color={isDark ? '#FFFFFF' : colors.accentText} />,
+        'Seed 6 test carts nearby',
+        'Populate Blinkit, Zepto, and Zomato orders around your coordinates (45m - 750m)',
+        'Run ➤',
+        handleSeed
+      )}
+      {renderAction(
+        <Text style={styles.actionIcon}>🛰️</Text>,
+        'Re-fetch live device GPS',
+        `Currently: ${addressName}`,
+        'Sync ➤',
+        handleRefreshGps
+      )}
+      {renderAction(
+        <Text style={styles.actionIcon}>📍</Text>,
+        'Change search location',
+        'Search any neighborhood or choose popular city hubs',
+        'Edit ➤',
+        () => {
+          onClose();
+          onOpenLocationPicker();
+        }
+      )}
+
+      {/* App Info */}
+      <View style={[styles.infoBox, cardStyle(colors)]}>
+        <Text style={[styles.infoTitle, { color: colors.accentText }]}>
+          🛒 CartPool • Hyperlocal Cart-Pooling
+        </Text>
+        <Text style={[styles.infoDesc, { color: colors.textSecondary }]}>
+          Combined quick-commerce order pooling for Blinkit, Zepto, and Zomato.
+          Active nearby carts: {pings.length}
+          {'\n'}Backend: {API_BASE_URL}
+        </Text>
+      </View>
+    </Sheet>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    borderTopLeftRadius: RADIUS.xl,
-    borderTopRightRadius: RADIUS.xl,
-    paddingHorizontal: SPACING.md,
-    paddingBottom: SPACING.xl,
-    maxHeight: '85%',
-    borderWidth: 1,
-  },
-  handleBar: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginVertical: 10,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: SPACING.sm,
-  },
-  sheetTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  sheetTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  sheetSubtitle: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  closeBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeText: {
-    fontSize: 14,
-  },
-  content: {
-    marginBottom: SPACING.sm,
-  },
-  sectionLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-    marginTop: SPACING.md,
-    marginBottom: SPACING.xs + 2,
-  },
   themeRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: SP.md,
   },
   themeCard: {
     flex: 1,
-    padding: 12,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1.5,
+    minHeight: MIN_TOUCH,
+    padding: SP.md,
+    borderRadius: R.card,
+    borderWidth: 1,
   },
   themeHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: SP.sm,
   },
-  themeEmoji: {
-    fontSize: 22,
-  },
+  themeEmoji: { fontSize: 22 },
   activeCheck: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  activeCheckText: {
-    fontSize: 11,
-    fontWeight: '900',
-  },
-  themeTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  themeDesc: {
-    fontSize: 11,
-    marginTop: 3,
-    lineHeight: 15,
-  },
+  activeCheckText: { fontSize: 11, fontWeight: '700' },
+  themeTitle: { ...TYPE.body, fontWeight: '700' },
   palettePreview: {
     flexDirection: 'row',
-    gap: 6,
-    marginTop: 10,
+    gap: SP.sm,
+    marginTop: SP.md,
   },
   colorDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
   },
   actionCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: RADIUS.md,
+    minHeight: MIN_TOUCH,
+    padding: SP.md,
+    borderRadius: R.card,
     borderWidth: 1,
-    gap: 12,
-    marginBottom: 8,
+    gap: SP.md,
+    marginBottom: SP.sm,
   },
   actionIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actionIcon: {
-    fontSize: 18,
-  },
-  actionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  actionDesc: {
-    fontSize: 11,
-    marginTop: 2,
-  },
-  actionArrow: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
+  actionIcon: { fontSize: 18 },
+  actionTitle: { ...TYPE.body, fontWeight: '600' },
+  actionDesc: { ...TYPE.caption, marginTop: 2 },
+  actionArrow: { ...TYPE.caption, fontWeight: '700' },
   infoBox: {
-    padding: 12,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    marginTop: 8,
-    marginBottom: 16,
+    padding: SP.lg,
+    marginTop: SP.sm,
   },
-  infoTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  infoDesc: {
-    fontSize: 11,
-    marginTop: 4,
-    lineHeight: 16,
-  },
+  infoTitle: { ...TYPE.body, fontWeight: '700' },
+  infoDesc: { ...TYPE.caption, marginTop: SP.xs, lineHeight: 18 },
 });
