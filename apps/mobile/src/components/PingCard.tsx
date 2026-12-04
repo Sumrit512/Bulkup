@@ -84,7 +84,7 @@ export const PingCard: React.FC<PingCardProps> = ({
         <View style={styles.modeTag}>
           {ping.matchMode === 'auto' ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <LightningIcon size={11} color={isDark ? '#FFFFFF' : colors.accentText} />
+              <LightningIcon size={11} color={isDark ? colors.textPrimary : colors.accentText} />
               <Text style={[styles.modeText, { color: colors.textMuted }]}>
                 Auto-match ready
               </Text>

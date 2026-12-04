@@ -99,7 +99,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onClose={onClose}
       title="Settings"
       subtitle="Theme, test carts and location"
-      titleIcon={<SettingsIcon size={20} color={isDark ? '#FFFFFF' : colors.accentText} />}
+      titleIcon={<SettingsIcon size={20} color={isDark ? colors.textPrimary : colors.accentText} />}
     >
       <SheetLabel first>Appearance</SheetLabel>
       <View style={styles.themeRow}>
@@ -109,7 +109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       <SheetLabel>Testing & demo controls</SheetLabel>
       {renderAction(
-        <LightningIcon size={18} color={isDark ? '#FFFFFF' : colors.accentText} />,
+        <LightningIcon size={18} color={isDark ? colors.textPrimary : colors.accentText} />,
         'Seed 6 test carts nearby',
         'Populate Blinkit, Zepto, and Zomato orders around your coordinates (45m - 750m)',
         'Run ➤',

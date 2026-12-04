@@ -128,7 +128,7 @@ export const RadiusSlider: React.FC<RadiusSliderProps> = ({
             <View
               style={[
                 styles.trackFill,
-                { width: `${percentage}%`, backgroundColor: colors.primaryAccent },
+                { width: `${percentage}%`, backgroundColor: colors.accentText },
               ]}
             />
           </View>
@@ -147,10 +147,10 @@ export const RadiusSlider: React.FC<RadiusSliderProps> = ({
             <View
               style={[
                 styles.thumb,
-                { backgroundColor: colors.surface, borderColor: colors.primaryAccent },
+                { backgroundColor: colors.surface, borderColor: colors.accentText },
               ]}
             >
-              <View style={[styles.thumbCenterDot, { backgroundColor: colors.primaryAccent }]} />
+              <View style={[styles.thumbCenterDot, { backgroundColor: colors.accentText }]} />
             </View>
           </View>
         </View>

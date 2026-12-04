@@ -106,7 +106,7 @@ export const FreeMapView: React.FC<FreeMapViewProps> = ({
               width: 22px;
               height: 22px;
               border-radius: 50%;
-              background: ${isDark ? 'rgba(132, 169, 140, 0.4)' : 'rgba(77, 120, 88, 0.35)'};
+              background: ${colors.accentGlow};
               animation: pulse 2s infinite ease-out;
             }
             .user-dot {
@@ -347,7 +347,7 @@ export const FreeMapView: React.FC<FreeMapViewProps> = ({
         style={[
           styles.footerBadge,
           {
-            backgroundColor: isDark ? 'rgba(20, 22, 31, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+            backgroundColor: colors.surface,
             borderColor: colors.surfaceBorder,
           },
         ]}

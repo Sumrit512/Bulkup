@@ -159,7 +159,7 @@ export const HomeScreen: React.FC<{
             onPress={seedDemo}
             activeOpacity={0.7}
           >
-            <LightningIcon size={13} color={isDark ? '#FFFFFF' : colors.accentText} />
+            <LightningIcon size={13} color={isDark ? colors.textPrimary : colors.accentText} />
             <Text style={[styles.seedBtnText, { color: colors.accentText }]}>Seed Pings</Text>
           </TouchableOpacity>
           )}
@@ -173,7 +173,7 @@ export const HomeScreen: React.FC<{
             onPress={() => setSettingsModalVisible(true)}
             activeOpacity={0.7}
           >
-            <SettingsIcon size={18} color={isDark ? '#FFFFFF' : colors.accentText} />
+            <SettingsIcon size={18} color={isDark ? colors.textPrimary : colors.accentText} />
           </TouchableOpacity>
         </View>
       </View>
@@ -225,7 +225,7 @@ export const HomeScreen: React.FC<{
             >
               <LightningIcon
                 size={12}
-                color={matchMode === 'auto' ? (isDark ? '#FFFFFF' : colors.accentText) : colors.textMuted}
+                color={matchMode === 'auto' ? (isDark ? colors.textPrimary : colors.accentText) : colors.textMuted}
               />
               <Text
                 style={[
@@ -265,10 +265,10 @@ export const HomeScreen: React.FC<{
               <View
                 style={[
                   styles.autoMatchIconWrap,
-                  { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(77,120,88,0.15)' },
+                  { backgroundColor: colors.surface },
                 ]}
               >
-                <LightningIcon size={18} color={isDark ? '#FFFFFF' : colors.accentText} />
+                <LightningIcon size={18} color={isDark ? colors.textPrimary : colors.accentText} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.autoMatchTitle, { color: colors.textPrimary }]}>
@@ -321,7 +321,7 @@ export const HomeScreen: React.FC<{
               >
                 <View style={styles.chatBannerLeft}>
                   <View style={[styles.liveChatPulse, { backgroundColor: colors.status.active }]} />
-                  <ChatIcon size={16} color={isDark ? '#FFFFFF' : colors.accentText} />
+                  <ChatIcon size={16} color={isDark ? colors.textPrimary : colors.accentText} />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.chatBannerTitle, { color: colors.textPrimary }]}>
                       Paired with {partner}
@@ -436,7 +436,7 @@ export const HomeScreen: React.FC<{
           onPress={() => setSettingsModalVisible(true)}
           activeOpacity={0.8}
         >
-          <SettingsIcon size={22} color={isDark ? '#FFFFFF' : colors.accentText} />
+          <SettingsIcon size={22} color={isDark ? colors.textPrimary : colors.accentText} />
         </TouchableOpacity>
 
         {/* Center Pill: Ping My Order */}
@@ -486,7 +486,7 @@ export const HomeScreen: React.FC<{
           onPress={onNavigateToMyPings}
           activeOpacity={0.8}
         >
-          <ChatIcon size={20} color={isDark ? '#FFFFFF' : colors.accentText} />
+          <ChatIcon size={20} color={isDark ? colors.textPrimary : colors.accentText} />
           {pairRequests.length > 0 && (
             <View style={[styles.dockBadge, { backgroundColor: colors.primaryAccent }]}>
               <Text style={[styles.dockBadgeText, { color: colors.buttonText }]}>
@@ -803,9 +803,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   dockBadgeText: {
-    color: '#FFFFFF',
     fontSize: 10,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   fab: {
     flexDirection: 'row',

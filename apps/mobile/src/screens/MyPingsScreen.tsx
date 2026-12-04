@@ -99,7 +99,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                   <View
                     style={[
                       styles.statusPill,
-                      { backgroundColor: isAccepted ? colors.sageSurface : colors.surfaceLight },
+                      { borderColor: isAccepted ? colors.sageBorder : colors.surfaceBorder },
                     ]}
                   >
                     <Text
@@ -362,6 +362,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   statusPill: {
+    borderWidth: 1,
     paddingHorizontal: SP.sm,
     paddingVertical: SP.xs,
     borderRadius: R.pill,

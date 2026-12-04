@@ -163,7 +163,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
           style={[
             styles.centerDot,
             {
-              backgroundColor: colors.primaryAccent,
+              backgroundColor: colors.accentText,
               shadowColor: colors.primaryAccent,
             },
           ]}
@@ -193,7 +193,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
                 {
                   left: x,
                   top: y,
-                  backgroundColor: colors.primaryAccent,
+                  backgroundColor: colors.accentText,
                   shadowColor: colors.primaryAccent,
                 },
               ]}
@@ -201,7 +201,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
               <View
                 style={[
                   styles.blipPulse,
-                  { backgroundColor: colors.primaryAccent },
+                  { backgroundColor: colors.accentText },
                 ]}
               />
             </TouchableOpacity>

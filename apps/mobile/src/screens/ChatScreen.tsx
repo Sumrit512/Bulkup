@@ -169,7 +169,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
             style={[
               styles.timeText,
               isMe
-                ? { color: colors.buttonText, opacity: 0.75 }
+                ? { color: colors.buttonText, opacity: 0.85 }
                 : { color: colors.textMuted },
             ]}
           >
@@ -277,7 +277,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         ) : messages.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={{ marginBottom: 12 }}>
-              <ChatIcon size={44} color={isDark ? '#FFFFFF' : colors.accentText} />
+              <ChatIcon size={44} color={isDark ? colors.textPrimary : colors.accentText} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
               Chat started with {partnerName}!
