@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { Ping, APP_CONFIG, PairRequest, PLATFORMS } from '@bulkup/shared';
 import { RADIUS, SPACING } from '../theme/colors';
-import { DOCK_BOTTOM, DOCK_CLEARANCE, DOCK_HEIGHT } from '../theme/spacing';
+import { DOCK_BOTTOM, DOCK_CLEARANCE, DOCK_HEIGHT, MIN_TOUCH, SP } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { useLocation } from '../context/LocationContext';
@@ -121,13 +121,14 @@ export const HomeScreen: React.FC<{
             <Text style={[styles.appTitle, { color: colors.textPrimary }]}>
               {APP_CONFIG.appName}
             </Text>
-            <View style={styles.livePill}>
+            <View style={[styles.livePill, { backgroundColor: colors.sageSurface }]}>
               <View style={[styles.livePillDot, { backgroundColor: colors.status.active }]} />
               <Text style={[styles.livePillText, { color: colors.status.active }]}>LIVE</Text>
             </View>
           </View>
           <TouchableOpacity
             style={styles.locationSelector}
+            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
             onPress={() => setLocationModalVisible(true)}
             activeOpacity={0.7}
           >
@@ -148,7 +149,8 @@ export const HomeScreen: React.FC<{
         </View>
 
         <View style={styles.topActions}>
-          {/* Quick Seed Button for instant testing */}
+          {/* Quick Seed Button for instant testing (dev builds only) */}
+          {__DEV__ && (
           <TouchableOpacity
             style={[
               styles.seedBtn,
@@ -160,6 +162,7 @@ export const HomeScreen: React.FC<{
             <LightningIcon size={13} color={isDark ? '#FFFFFF' : colors.accentText} />
             <Text style={[styles.seedBtnText, { color: colors.accentText }]}>Seed Pings</Text>
           </TouchableOpacity>
+          )}
 
           {/* Quick Settings Icon in top bar */}
           <TouchableOpacity
@@ -548,28 +551,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: SPACING.md,
-    paddingTop: 6,
-    paddingBottom: SPACING.md,
+    paddingTop: SP.xs,
+    paddingBottom: SP.md,
     borderBottomWidth: 1,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: SP.sm,
   },
   appTitle: {
     fontSize: 22,
-    fontWeight: '900',
-    letterSpacing: -0.5,
+    fontWeight: '700',
   },
   livePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(132, 169, 140, 0.15)',
-    paddingHorizontal: 6,
+    paddingHorizontal: SP.sm,
     paddingVertical: 2,
-    borderRadius: RADIUS.full,
-    gap: 4,
+    borderRadius: 999,
+    gap: SP.xs,
   },
   livePillDot: {
     width: 6,
@@ -577,19 +578,19 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   livePillText: {
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.8,
   },
   locationSelector: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 3,
+    gap: SP.sm,
+    marginTop: 2,
   },
   locationSubtitle: {
-    fontSize: 11,
-    maxWidth: 160,
+    fontSize: 12,
+    maxWidth: 170,
   },
   changeLocBadge: {
     paddingHorizontal: 6,
@@ -620,9 +621,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    borderRadius: MIN_TOUCH / 2,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -683,15 +684,15 @@ const styles = StyleSheet.create({
   modeToggleGroup: {
     flexDirection: 'row',
     borderRadius: RADIUS.full,
-    padding: 3,
+    padding: 0,
     borderWidth: 1,
   },
   modeTab: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingHorizontal: SP.md,
+    minHeight: MIN_TOUCH,
     borderRadius: RADIUS.full,
   },
   modeTabActive: {},
@@ -700,8 +701,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   viewToggleBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: SP.md,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
     borderRadius: RADIUS.full,
     borderWidth: 1,
   },
