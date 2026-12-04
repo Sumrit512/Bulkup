@@ -13,7 +13,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { PairRequest, ChatMessage, PLATFORMS } from '@bulkup/shared';
-import { RADIUS, SPACING } from '../theme/colors';
+import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { ChatIcon } from '../components/AppIcons';
 import { api, CURRENT_USER } from '../services/api';
@@ -137,8 +137,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
               ? [
                   styles.bubbleMe,
                   {
-                    backgroundColor: colors.sageSurface,
-                    borderColor: colors.sageBorder,
+                    backgroundColor: colors.primaryAccent,
+                    borderColor: colors.primaryAccent,
                   },
                 ]
               : [
@@ -159,7 +159,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
             style={[
               styles.messageText,
               isMe
-                ? { color: isDark ? '#FFFFFF' : colors.accentText, fontWeight: '500' }
+                ? { color: colors.buttonText }
                 : { color: colors.textPrimary },
             ]}
           >
@@ -169,7 +169,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
             style={[
               styles.timeText,
               isMe
-                ? { color: colors.sageLight }
+                ? { color: colors.buttonText, opacity: 0.75 }
                 : { color: colors.textMuted },
             ]}
           >
@@ -206,19 +206,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           </View>
         </View>
 
-        <View style={{ width: 60 }} />
+        <View style={{ width: MIN_TOUCH + SP.sm }} />
       </View>
 
       {/* Cart-Pooling Synergy Card */}
-      <View
-        style={[
-          styles.synergyCard,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.surfaceBorder,
-          },
-        ]}
-      >
+      <View style={[styles.synergyCard, cardStyle(colors)]}>
         <View style={styles.synergyLeft}>
           <Text style={[styles.synergyTitle, { color: colors.accentText }]}>
             🤝 Order Pool Active
@@ -265,7 +257,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
               <Text style={[styles.chipText, { color: colors.textSecondary }]}>{item.label}</Text>
             </TouchableOpacity>
           )}
-          contentContainerStyle={{ paddingHorizontal: SPACING.md, gap: 8 }}
+          contentContainerStyle={{ paddingHorizontal: SP.lg, gap: SP.sm }}
         />
       </View>
 
@@ -368,14 +360,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: SPACING.md,
-    paddingTop: 6,
-    paddingBottom: SPACING.sm,
+    paddingHorizontal: SP.lg,
+    paddingBottom: SP.sm,
     borderBottomWidth: 1,
   },
   backBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 8,
+    minHeight: MIN_TOUCH,
+    minWidth: MIN_TOUCH,
+    justifyContent: 'center',
   },
   backText: {
     fontSize: 14,
@@ -387,11 +379,11 @@ const styles = StyleSheet.create({
   partnerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: SP.sm,
   },
   partnerTitle: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   activeDot: {
     width: 7,
@@ -401,7 +393,7 @@ const styles = StyleSheet.create({
   platformBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: SP.xs,
     marginTop: 2,
   },
   platformDot: {
@@ -410,63 +402,62 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   platformName: {
-    fontSize: 11,
+    ...TYPE.caption,
     fontWeight: '700',
   },
   synergyCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginHorizontal: SPACING.md,
-    marginTop: SPACING.sm,
-    padding: SPACING.sm + 4,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
+    marginHorizontal: SP.lg,
+    marginTop: SP.sm,
+    padding: SP.lg,
   },
   synergyLeft: {
     flex: 1,
-    paddingRight: 8,
+    paddingRight: SP.sm,
   },
   synergyTitle: {
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '700',
   },
   synergySubtitle: {
-    fontSize: 11,
+    ...TYPE.caption,
     marginTop: 2,
-    lineHeight: 15,
+    lineHeight: 16,
   },
   platformLogoBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
   platformLogoText: {
     fontSize: 16,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   chipsContainer: {
-    paddingVertical: 8,
+    paddingVertical: SP.sm,
   },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: SP.lg,
+    borderRadius: R.pill,
     borderWidth: 1,
   },
   chipText: {
-    fontSize: 11,
+    ...TYPE.caption,
     fontWeight: '600',
   },
   keyboardContainer: {
     flex: 1,
   },
   messagesList: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    gap: 10,
+    paddingHorizontal: SP.lg,
+    paddingVertical: SP.sm,
+    gap: SP.sm,
   },
   messageRow: {
     flexDirection: 'row',
@@ -479,10 +470,10 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   messageBubble: {
-    maxWidth: '82%',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: RADIUS.lg,
+    maxWidth: '78%',
+    paddingHorizontal: SP.lg,
+    paddingVertical: SP.md,
+    borderRadius: R.lg,
   },
   bubbleMe: {
     borderWidth: 1,
@@ -493,37 +484,37 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 4,
   },
   senderHeader: {
-    fontSize: 11,
+    ...TYPE.caption,
     fontWeight: '700',
     marginBottom: 2,
   },
   messageText: {
-    fontSize: 14,
+    ...TYPE.body,
     lineHeight: 20,
   },
   timeText: {
-    fontSize: 10,
-    marginTop: 4,
+    ...TYPE.caption,
+    marginTop: SP.xs,
     alignSelf: 'flex-end',
   },
   centerContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: SP.sm,
   },
   loadingText: {
-    fontSize: 12,
+    ...TYPE.caption,
   },
   emptyContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: SPACING.xl,
+    padding: SP.xl,
   },
   emptyEmoji: {
     fontSize: 40,
-    marginBottom: 8,
+    marginBottom: SP.sm,
   },
   emptyTitle: {
     fontSize: 16,
@@ -531,38 +522,50 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   emptyDesc: {
-    fontSize: 12,
+    ...TYPE.caption,
     textAlign: 'center',
-    marginTop: 6,
+    marginTop: SP.sm,
     lineHeight: 18,
+  },
+  emptyAction: {
+    marginTop: SP.lg,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SP.lg,
+    justifyContent: 'center',
+    borderRadius: R.card,
+  },
+  emptyActionText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    paddingHorizontal: SP.lg,
+    paddingVertical: SP.sm,
     borderTopWidth: 1,
-    gap: 8,
+    gap: SP.sm,
   },
   textInput: {
     flex: 1,
-    borderRadius: RADIUS.full,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    fontSize: 14,
+    minHeight: MIN_TOUCH,
+    borderRadius: R.pill,
+    paddingHorizontal: SP.lg,
+    paddingVertical: SP.md,
+    ...TYPE.body,
     maxHeight: 100,
     borderWidth: 1,
   },
   sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    borderRadius: MIN_TOUCH / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendIcon: {
     fontSize: 16,
-    fontWeight: '900',
+    fontWeight: '700',
     marginLeft: 2,
   },
 });

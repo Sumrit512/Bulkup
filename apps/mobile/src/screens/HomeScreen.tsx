@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { Ping, APP_CONFIG, PairRequest, PLATFORMS } from '@bulkup/shared';
 import { RADIUS, SPACING } from '../theme/colors';
-import { DOCK_BOTTOM, DOCK_CLEARANCE, DOCK_HEIGHT, MIN_TOUCH, SP } from '../theme/spacing';
+import { DOCK_BOTTOM, DOCK_CLEARANCE, DOCK_HEIGHT, MIN_TOUCH, R, SP } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { useLocation } from '../context/LocationContext';
@@ -648,10 +648,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderRadius: RADIUS.md,
-    padding: 10,
+    borderRadius: R.card,
+    padding: SP.lg,
     borderWidth: 1,
-    marginBottom: SPACING.sm,
+    marginBottom: SP.md,
   },
   chatBannerLeft: {
     flexDirection: 'row',
@@ -665,21 +665,22 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   chatBannerTitle: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '700',
   },
   chatBannerSub: {
-    fontSize: 11,
-    marginTop: 1,
+    fontSize: 12,
+    marginTop: 2,
   },
   chatBtnPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: SP.lg,
+    borderRadius: R.pill,
   },
   chatBtnPillText: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '700',
   },
   modeToggleGroup: {
     flexDirection: 'row',

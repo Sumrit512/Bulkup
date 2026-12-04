@@ -10,7 +10,7 @@ import {
   Platform as RNPlatform,
 } from 'react-native';
 import { PLATFORMS, PairRequest } from '@bulkup/shared';
-import { RADIUS, SPACING } from '../theme/colors';
+import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { PingCard } from '../components/PingCard';
@@ -47,7 +47,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
       <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
         {/* Section 1: Incoming & Outgoing Pair Requests */}
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
             PAIR REQUESTS & CHATS ({pairRequests.length})
           </Text>
         </View>
@@ -82,13 +82,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
             return (
               <View
                 key={req.id}
-                style={[
-                  styles.requestCard,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.surfaceBorder,
-                  },
-                ]}
+                style={[styles.requestCard, cardStyle(colors)]}
               >
                 <View style={styles.reqTop}>
                   <View style={styles.reqPlatformRow}>
@@ -105,11 +99,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                   <View
                     style={[
                       styles.statusPill,
-                      isAccepted
-                        ? { backgroundColor: 'rgba(16, 185, 129, 0.15)' }
-                        : isPending
-                        ? { backgroundColor: 'rgba(245, 158, 11, 0.15)' }
-                        : { backgroundColor: 'rgba(239, 68, 68, 0.15)' },
+                      { backgroundColor: isAccepted ? colors.sageSurface : colors.surfaceLight },
                     ]}
                   >
                     <Text
@@ -140,11 +130,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                   <View
                     style={[
                       styles.messageBox,
-                      {
-                        backgroundColor: isDark
-                          ? 'rgba(0,0,0,0.25)'
-                          : colors.surfaceLight,
-                      },
+                      { backgroundColor: colors.surfaceLight },
                     ]}
                   >
                     <Text style={[styles.messageText, { color: colors.textSecondary }]}>
@@ -157,7 +143,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                 {isPending && !isMeRequester && (
                   <View style={styles.reqActions}>
                     <TouchableOpacity
-                      style={[styles.declineBtn, { backgroundColor: colors.surfaceLight }]}
+                      style={[styles.declineBtn, { borderColor: colors.surfaceBorder }]}
                       onPress={() => respondPair(req.id, 'declined')}
                       activeOpacity={0.7}
                     >
@@ -188,8 +174,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                       style={[
                         styles.demoAcceptBtn,
                         {
-                          backgroundColor: colors.sageSurface,
-                          borderColor: colors.sageBorder,
+                          backgroundColor: colors.primaryAccent,
                           flexDirection: 'row',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -202,8 +187,8 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                       }}
                       activeOpacity={0.8}
                     >
-                      <LightningIcon size={14} color={isDark ? '#FFFFFF' : colors.accentText} />
-                      <Text style={[styles.demoAcceptText, { color: colors.accentText }]}>
+                      <LightningIcon size={14} color={colors.buttonText} />
+                      <Text style={[styles.demoAcceptText, { color: colors.buttonText }]}>
                         Accept & Start Chat
                       </Text>
                     </TouchableOpacity>
@@ -245,8 +230,8 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
         )}
 
         {/* Section 2: My Active Pings */}
-        <View style={[styles.sectionHeader, { marginTop: SPACING.lg }]}>
-          <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>
+        <View style={[styles.sectionHeader, { marginTop: SP.xl }]}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
             MY ACTIVE PINGS ({activeMyPings.length})
           </Text>
         </View>
@@ -293,14 +278,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: SPACING.md,
-    paddingTop: 6,
-    paddingBottom: SPACING.md,
+    paddingHorizontal: SP.lg,
+    paddingBottom: SP.md,
     borderBottomWidth: 1,
   },
   backBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    minHeight: MIN_TOUCH,
+    minWidth: MIN_TOUCH,
+    justifyContent: 'center',
   },
   backText: {
     fontSize: 14,
@@ -308,44 +293,54 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   content: {
     flex: 1,
   },
   contentInner: {
-    padding: SPACING.md,
+    padding: SP.lg,
     paddingBottom: 40,
   },
   sectionHeader: {
-    marginBottom: SPACING.xs,
+    marginBottom: SP.sm,
   },
   sectionTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.2,
+    ...TYPE.section,
   },
   emptyCard: {
-    borderRadius: RADIUS.lg,
-    padding: SPACING.lg,
-    borderWidth: 1,
+    padding: SP.xl,
     alignItems: 'center',
   },
+  emptyIcon: {
+    fontSize: 32,
+    marginBottom: SP.sm,
+  },
   emptyText: {
-    fontSize: 13,
+    ...TYPE.body,
     fontWeight: '600',
+    textAlign: 'center',
   },
   emptySubtext: {
-    fontSize: 11,
+    ...TYPE.caption,
     textAlign: 'center',
-    marginTop: 4,
-    lineHeight: 16,
+    marginTop: SP.xs,
+    lineHeight: 18,
+  },
+  emptyAction: {
+    marginTop: SP.lg,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SP.lg,
+    justifyContent: 'center',
+    borderRadius: R.card,
+  },
+  emptyActionText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   requestCard: {
-    borderRadius: RADIUS.lg,
-    padding: SPACING.md,
-    borderWidth: 1,
-    marginBottom: SPACING.sm,
+    padding: SP.lg,
+    marginBottom: SP.md,
   },
   reqTop: {
     flexDirection: 'row',
@@ -355,7 +350,7 @@ const styles = StyleSheet.create({
   reqPlatformRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: SP.sm,
   },
   platformDot: {
     width: 6,
@@ -363,93 +358,90 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   platformName: {
-    fontSize: 12,
+    ...TYPE.caption,
     fontWeight: '700',
   },
   statusPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: RADIUS.full,
+    paddingHorizontal: SP.sm,
+    paddingVertical: SP.xs,
+    borderRadius: R.pill,
   },
   statusPillText: {
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.8,
   },
   partnerInfoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 6,
+    marginTop: SP.sm,
   },
   requesterName: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
   },
   directionTag: {
-    fontSize: 10,
-    fontWeight: '600',
+    ...TYPE.caption,
   },
   messageBox: {
-    padding: 8,
-    borderRadius: RADIUS.sm,
-    marginTop: 6,
+    padding: SP.md,
+    borderRadius: R.sm,
+    marginTop: SP.sm,
   },
   messageText: {
-    fontSize: 12,
+    ...TYPE.caption,
     fontStyle: 'italic',
   },
   reqActions: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 10,
+    gap: SP.sm,
+    marginTop: SP.md,
   },
   declineBtn: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: RADIUS.sm,
+    minHeight: MIN_TOUCH,
+    borderRadius: R.card,
+    borderWidth: 1,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   declineText: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '600',
   },
   acceptBtn: {
     flex: 2,
-    paddingVertical: 8,
-    borderRadius: RADIUS.sm,
+    minHeight: MIN_TOUCH,
+    borderRadius: R.card,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   acceptText: {
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '700',
   },
   demoAcceptBtn: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
+    minHeight: MIN_TOUCH,
+    borderRadius: R.card,
     alignItems: 'center',
   },
   demoAcceptText: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   chatSection: {
-    marginTop: 10,
+    marginTop: SP.md,
   },
   openChatBtn: {
-    paddingVertical: 10,
-    borderRadius: RADIUS.md,
+    minHeight: MIN_TOUCH,
+    borderRadius: R.card,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowOpacity: 0.3,
-    shadowRadius: 5,
-    elevation: 3,
   },
   openChatBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

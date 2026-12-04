@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ping, PLATFORMS } from '@bulkup/shared';
-import { RADIUS, SPACING } from '../theme/colors';
+import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { LightningIcon } from './AppIcons';
 
@@ -27,15 +27,7 @@ export const PingCard: React.FC<PingCardProps> = ({
   const minsLeft = Math.max(Math.round((expires - Date.now()) / (1000 * 60)), 1);
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.surfaceBorder,
-        },
-      ]}
-    >
+    <View style={[styles.card, cardStyle(colors)]}>
       {/* Top row: Platform & Distance badge */}
       <View style={styles.topRow}>
         <View
@@ -106,11 +98,11 @@ export const PingCard: React.FC<PingCardProps> = ({
 
         {isOwnPing ? (
           <TouchableOpacity
-            style={styles.cancelBtn}
+            style={[styles.outlineBtn, { borderColor: colors.status.declined }]}
             onPress={() => onCancel && onCancel(ping.id)}
             activeOpacity={0.7}
           >
-            <Text style={styles.cancelBtnText}>Cancel Ping</Text>
+            <Text style={[styles.outlineBtnText, { color: colors.status.declined }]}>Cancel Ping</Text>
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
@@ -130,25 +122,23 @@ export const PingCard: React.FC<PingCardProps> = ({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: RADIUS.lg,
-    padding: SPACING.md,
-    borderWidth: 1,
-    marginBottom: SPACING.sm,
+    padding: SP.lg,
+    marginBottom: SP.md,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SPACING.sm,
+    marginBottom: SP.md,
   },
   platformBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.full,
+    paddingHorizontal: SP.md,
+    paddingVertical: SP.xs,
+    borderRadius: R.pill,
     borderWidth: 1,
-    gap: 6,
+    gap: SP.sm,
   },
   dot: {
     width: 6,
@@ -156,18 +146,17 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   platformName: {
-    fontSize: 12,
+    ...TYPE.caption,
     fontWeight: '700',
     letterSpacing: 0.3,
   },
   distanceBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADIUS.sm,
+    paddingHorizontal: SP.sm,
+    paddingVertical: SP.xs,
+    borderRadius: R.sm,
   },
   distanceText: {
-    fontSize: 11,
-    fontWeight: '600',
+    ...TYPE.caption,
   },
   bodyRow: {
     flexDirection: 'row',
@@ -178,76 +167,71 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   userName: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
   },
   timeTicker: {
-    fontSize: 11,
+    ...TYPE.caption,
     marginTop: 2,
   },
   shortageBox: {
     alignItems: 'flex-end',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.sm,
+    paddingHorizontal: SP.md,
+    paddingVertical: SP.xs,
+    borderRadius: R.sm,
     borderWidth: 1,
   },
   shortageLabel: {
-    fontSize: 10,
-    fontWeight: '500',
+    ...TYPE.caption,
   },
   shortageValue: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   noteBox: {
-    padding: 8,
-    borderRadius: RADIUS.sm,
-    marginTop: 8,
+    padding: SP.md,
+    borderRadius: R.sm,
+    marginTop: SP.md,
   },
   noteText: {
-    fontSize: 12,
+    ...TYPE.caption,
     fontStyle: 'italic',
   },
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: SPACING.sm,
-    paddingTop: SPACING.sm,
+    marginTop: SP.md,
+    paddingTop: SP.md,
     borderTopWidth: 1,
   },
   modeTag: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
   },
   modeText: {
-    fontSize: 11,
-    fontWeight: '500',
+    ...TYPE.caption,
   },
   pairBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: RADIUS.md,
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SP.lg,
+    justifyContent: 'center',
+    borderRadius: R.card,
   },
   pairBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    fontSize: 14,
+    fontWeight: '700',
   },
-  cancelBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: RADIUS.sm,
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+  outlineBtn: {
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SP.lg,
+    justifyContent: 'center',
+    borderRadius: R.card,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
   },
-  cancelBtnText: {
-    color: '#EF4444',
-    fontSize: 11,
+  outlineBtnText: {
+    fontSize: 14,
     fontWeight: '600',
   },
 });
