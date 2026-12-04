@@ -462,12 +462,12 @@ export const HomeScreen: React.FC<{
         >
           <LightningIcon
             size={18}
-            color={isDark ? '#181A18' : colors.accentText}
+            color={isDark ? colors.buttonText : colors.accentText}
           />
           <Text
             style={[
               styles.fabText,
-              { color: isDark ? '#181A18' : colors.accentText },
+              { color: isDark ? colors.buttonText : colors.accentText },
             ]}
           >
             Ping My Order
