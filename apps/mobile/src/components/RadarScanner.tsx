@@ -69,6 +69,14 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
 
   return (
     <View style={styles.container}>
+      {/* Subtitle tag */}
+      <View style={styles.statsRow}>
+        <View style={[styles.activeIndicator, { backgroundColor: colors.status.active }]} />
+        <Text style={[styles.radarCaption, { color: colors.textSecondary }]}>
+          Scanning <Text style={[styles.highlightText, { color: colors.textPrimary }]}>{radiusMeters}m</Text> zone •{' '}
+          <Text style={[styles.highlightText, { color: colors.textPrimary }]}>{pings.length}</Text> cart-poolers nearby
+        </Text>
+      </View>
       <View
         style={[
           styles.radarCircle,
@@ -198,14 +206,6 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
         })}
       </View>
 
-      {/* Subtitle tag */}
-      <View style={styles.statsRow}>
-        <View style={[styles.activeIndicator, { backgroundColor: colors.status.active }]} />
-        <Text style={[styles.radarCaption, { color: colors.textSecondary }]}>
-          Scanning <Text style={[styles.highlightText, { color: colors.textPrimary }]}>{radiusMeters}m</Text> zone •{' '}
-          <Text style={[styles.highlightText, { color: colors.textPrimary }]}>{pings.length}</Text> cart-poolers nearby
-        </Text>
-      </View>
     </View>
   );
 };
@@ -285,8 +285,9 @@ const styles = StyleSheet.create({
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 10,
+    marginBottom: 12,
     gap: 6,
+    paddingHorizontal: 16,
   },
   activeIndicator: {
     width: 6,
@@ -294,6 +295,7 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   radarCaption: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '500',
     letterSpacing: 0.2,

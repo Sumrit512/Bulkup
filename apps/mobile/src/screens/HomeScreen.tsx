@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { Ping, APP_CONFIG, PairRequest, PLATFORMS } from '@bulkup/shared';
 import { RADIUS, SPACING } from '../theme/colors';
+import { DOCK_BOTTOM, DOCK_CLEARANCE, DOCK_HEIGHT } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { useLocation } from '../context/LocationContext';
@@ -634,7 +635,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: SPACING.md,
-    paddingBottom: 110,
+    paddingBottom: DOCK_CLEARANCE + 8,
   },
   modeBar: {
     flexDirection: 'row',
@@ -769,7 +770,7 @@ const styles = StyleSheet.create({
   },
   bottomDockContainer: {
     position: 'absolute',
-    bottom: 22,
+    bottom: DOCK_BOTTOM,
     left: 0,
     right: 0,
     flexDirection: 'row',
@@ -779,9 +780,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
   },
   dockCircleBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: DOCK_HEIGHT,
+    height: DOCK_HEIGHT,
+    borderRadius: DOCK_HEIGHT / 2,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
@@ -813,7 +814,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 22,
-    height: 52,
+    height: DOCK_HEIGHT,
     borderRadius: RADIUS.full,
     shadowOpacity: 0.5,
     shadowRadius: 12,
