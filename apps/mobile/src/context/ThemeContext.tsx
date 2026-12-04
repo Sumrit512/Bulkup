@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useState } from 'react';
-import { DARK_COLORS, LIGHT_COLORS, ThemeColors } from '../theme/colors';
+import React, { createContext, useContext, useMemo, useState } from 'react';
+import { DARK_COLORS, ThemeColors, ThemeMode, getThemeColors } from '../theme/colors';
+import { usePings } from './PingsContext';
 
-export type ThemeMode = 'dark' | 'light';
+export type { ThemeMode };
 
 interface ThemeContextType {
   themeMode: ThemeMode;
@@ -26,7 +27,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  const colors = themeMode === 'dark' ? DARK_COLORS : LIGHT_COLORS;
+  const { selectedPlatform } = usePings();
+  const colors = useMemo(
+    () => getThemeColors(themeMode, selectedPlatform),
+    [themeMode, selectedPlatform]
+  );
   const isDark = themeMode === 'dark';
 
   return (

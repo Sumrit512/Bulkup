@@ -48,13 +48,13 @@ function MainApp() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <LocationProvider>
-        <PingsProvider>
+    <LocationProvider>
+      <PingsProvider>
+        <ThemeProvider>
           <MainApp />
-        </PingsProvider>
-      </LocationProvider>
-    </ThemeProvider>
+        </ThemeProvider>
+      </PingsProvider>
+    </LocationProvider>
   );
 }
 
