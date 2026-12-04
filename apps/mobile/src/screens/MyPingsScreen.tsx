@@ -53,21 +53,21 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
         </View>
 
         {pairRequests.length === 0 ? (
-          <View
-            style={[
-              styles.emptyCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.surfaceBorder,
-              },
-            ]}
-          >
+          <View style={[styles.emptyCard, cardStyle(colors)]}>
+            <Text style={styles.emptyIcon}>🤝</Text>
             <Text style={[styles.emptyText, { color: colors.textPrimary }]}>
               No pair requests yet.
             </Text>
             <Text style={[styles.emptySubtext, { color: colors.textSecondary }]}>
               When someone nearby wants to combine cart with you, it will appear here!
             </Text>
+            <TouchableOpacity
+              style={[styles.emptyAction, { backgroundColor: colors.primaryAccent }]}
+              onPress={onBack}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.emptyActionText, { color: colors.buttonText }]}>Back to radar</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           pairRequests.map((req) => {
@@ -237,21 +237,21 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
         </View>
 
         {activeMyPings.length === 0 ? (
-          <View
-            style={[
-              styles.emptyCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.surfaceBorder,
-              },
-            ]}
-          >
+          <View style={[styles.emptyCard, cardStyle(colors)]}>
+            <Text style={styles.emptyIcon}>📡</Text>
             <Text style={[styles.emptyText, { color: colors.textPrimary }]}>
               You haven't broadcasted any active ping.
             </Text>
             <Text style={[styles.emptySubtext, { color: colors.textSecondary }]}>
               Tap "Ping My Order" on the home radar to alert neighbors you're ordering!
             </Text>
+            <TouchableOpacity
+              style={[styles.emptyAction, { backgroundColor: colors.primaryAccent }]}
+              onPress={onBack}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.emptyActionText, { color: colors.buttonText }]}>Back to radar</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           activeMyPings.map((ping) => (

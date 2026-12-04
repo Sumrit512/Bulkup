@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { Ping, APP_CONFIG, PairRequest, PLATFORMS } from '@bulkup/shared';
 import { RADIUS, SPACING } from '../theme/colors';
-import { DOCK_BOTTOM, DOCK_CLEARANCE, DOCK_HEIGHT, MIN_TOUCH, R, SP } from '../theme/spacing';
+import { cardStyle, DOCK_BOTTOM, DOCK_CLEARANCE, DOCK_HEIGHT, MIN_TOUCH, R, SP } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { useLocation } from '../context/LocationContext';
@@ -389,12 +389,7 @@ export const HomeScreen: React.FC<{
             <Text style={[styles.loadingText, { color: colors.textMuted }]}>Scanning nearby carts...</Text>
           </View>
         ) : pings.length === 0 ? (
-          <View
-            style={[
-              styles.emptyState,
-              { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
-            ]}
-          >
+          <View style={[styles.emptyState, cardStyle(colors)]}>
             <Text style={styles.emptyEmoji}>📡</Text>
             <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
               No carts active within {radiusMeters}m
@@ -739,11 +734,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   emptyState: {
-    borderRadius: RADIUS.xl,
-    padding: SPACING.xl,
+    padding: SP.xl,
     alignItems: 'center',
-    borderWidth: 1,
-    marginTop: 8,
+    marginTop: SP.sm,
   },
   emptyEmoji: {
     fontSize: 36,
@@ -761,10 +754,11 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   emptyActionBtn: {
-    marginTop: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: RADIUS.md,
+    marginTop: SP.lg,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: SP.lg,
+    borderRadius: R.card,
     borderWidth: 1,
   },
   emptyActionText: {

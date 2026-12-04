@@ -285,6 +285,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
             <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
               Tell them what items to add from {meta.name} or share your drop details.
             </Text>
+            <TouchableOpacity
+              style={[styles.emptyAction, { backgroundColor: colors.primaryAccent }]}
+              onPress={() => handleQuickChip('Hi! Want to combine our orders?')}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.emptyActionText, { color: colors.buttonText }]}>Say hello</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           <FlatList
