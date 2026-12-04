@@ -55,7 +55,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <View style={styles.header}>
             <View>
               <View style={styles.sheetTitleRow}>
-                <SettingsIcon size={20} color={isDark ? '#FFFFFF' : colors.primaryAccent} />
+                <SettingsIcon size={20} color={isDark ? '#FFFFFF' : colors.accentText} />
                 <Text style={[styles.sheetTitle, { color: colors.textPrimary }]}>
                   Settings & Controls
                 </Text>
@@ -147,7 +147,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               activeOpacity={0.7}
             >
               <View style={[styles.actionIconCircle, { backgroundColor: colors.sageSurface }]}>
-                <LightningIcon size={18} color={isDark ? '#FFFFFF' : colors.primaryAccent} />
+                <LightningIcon size={18} color={isDark ? '#FFFFFF' : colors.accentText} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
@@ -157,7 +157,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Populate Blinkit, Zepto, and Zomato orders around your coordinates (45m - 750m)
                 </Text>
               </View>
-              <Text style={[styles.actionArrow, { color: colors.primaryAccent }]}>Run ➤</Text>
+              <Text style={[styles.actionArrow, { color: colors.accentText }]}>Run ➤</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -176,7 +176,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Currently: {addressName}
                 </Text>
               </View>
-              <Text style={[styles.actionArrow, { color: colors.primaryAccent }]}>Sync ➤</Text>
+              <Text style={[styles.actionArrow, { color: colors.accentText }]}>Sync ➤</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -198,12 +198,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Search any neighborhood or choose popular city hubs
                 </Text>
               </View>
-              <Text style={[styles.actionArrow, { color: colors.primaryAccent }]}>Edit ➤</Text>
+              <Text style={[styles.actionArrow, { color: colors.accentText }]}>Edit ➤</Text>
             </TouchableOpacity>
 
             {/* 3. App Info */}
             <View style={[styles.infoBox, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}>
-              <Text style={[styles.infoTitle, { color: colors.primaryAccent }]}>
+              <Text style={[styles.infoTitle, { color: colors.accentText }]}>
                 🛒 CartPool • Hyperlocal Cart-Pooling
               </Text>
               <Text style={[styles.infoDesc, { color: colors.textSecondary }]}>

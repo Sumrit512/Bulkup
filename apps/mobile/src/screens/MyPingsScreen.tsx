@@ -38,7 +38,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
       {/* Header */}
       <View style={[styles.header, { borderBottomColor: colors.surfaceBorder }]}>
         <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
-          <Text style={[styles.backText, { color: colors.primaryAccent }]}>← Back</Text>
+          <Text style={[styles.backText, { color: colors.accentText }]}>← Back</Text>
         </TouchableOpacity>
         <Text style={[styles.title, { color: colors.textPrimary }]}>My Activity & Pairs</Text>
         <View style={{ width: 50 }} />
@@ -98,7 +98,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                         { backgroundColor: colors.primaryAccent },
                       ]}
                     />
-                    <Text style={[styles.platformName, { color: colors.primaryAccent }]}>
+                    <Text style={[styles.platformName, { color: colors.accentText }]}>
                       {meta.name}
                     </Text>
                   </View>
@@ -202,8 +202,8 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                       }}
                       activeOpacity={0.8}
                     >
-                      <LightningIcon size={14} color={isDark ? '#FFFFFF' : colors.primaryAccent} />
-                      <Text style={[styles.demoAcceptText, { color: colors.primaryAccent }]}>
+                      <LightningIcon size={14} color={isDark ? '#FFFFFF' : colors.accentText} />
+                      <Text style={[styles.demoAcceptText, { color: colors.accentText }]}>
                         Accept & Start Chat
                       </Text>
                     </TouchableOpacity>

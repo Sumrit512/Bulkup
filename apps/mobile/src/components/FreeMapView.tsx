@@ -70,6 +70,7 @@ export const FreeMapView: React.FC<FreeMapViewProps> = ({
     const popupBorder = colors.surfaceBorder;
     const popupSubtext = colors.textSecondary;
     const accent = colors.primaryAccent;
+    const accentText = colors.accentText;
     const btnText = colors.buttonText;
     const circleFill = colors.primaryAccent;
 
@@ -194,7 +195,7 @@ export const FreeMapView: React.FC<FreeMapViewProps> = ({
             /* Leaflet control styling */
             .leaflet-control-zoom a {
               background: ${popupBg} !important;
-              color: ${accent} !important;
+              color: ${accentText} !important;
               border: 1px solid ${popupBorder} !important;
             }
           </style>
@@ -255,7 +256,7 @@ export const FreeMapView: React.FC<FreeMapViewProps> = ({
                 var popupContent = '<div class="popup-card">' +
                   '<div class="popup-header">' +
                     '<span class="popup-name">' + item.name + '</span>' +
-                    '<span class="popup-badge" style="background:${colors.sageSurface}; color:${accent}; border:1px solid ${colors.sageBorder};">' + item.platformName + '</span>' +
+                    '<span class="popup-badge" style="background:${colors.sageSurface}; color:${accentText}; border:1px solid ${colors.sageBorder};">' + item.platformName + '</span>' +
                   '</div>' +
                   '<div class="popup-info">' +
                     (item.shortage > 0 ? 'Short of ₹' + item.shortage + ' for free delivery' : 'Ready to combine order') +
@@ -334,7 +335,7 @@ export const FreeMapView: React.FC<FreeMapViewProps> = ({
         />
       ) : (
         <View style={[styles.fallbackCard, { backgroundColor: colors.surface }]}>
-          <Text style={[styles.fallbackTitle, { color: colors.primaryAccent }]}>🗺️ OpenStreetMap Active</Text>
+          <Text style={[styles.fallbackTitle, { color: colors.accentText }]}>🗺️ OpenStreetMap Active</Text>
           <Text style={[styles.fallbackSubtitle, { color: colors.textSecondary }]}>
             Radius: {radiusMeters}m • {pings.length} carts in zone
           </Text>

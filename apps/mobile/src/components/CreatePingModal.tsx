@@ -132,7 +132,7 @@ export const CreatePingModal: React.FC<CreatePingModalProps> = ({
                       style={[
                         styles.platformCardTitle,
                         { color: colors.textPrimary },
-                        isSelected && { color: colors.primaryAccent, fontWeight: '800' },
+                        isSelected && { color: colors.accentText, fontWeight: '800' },
                       ]}
                     >
                       {meta.name}
@@ -234,7 +234,7 @@ export const CreatePingModal: React.FC<CreatePingModalProps> = ({
                     styles.modeButtonTitle,
                     { color: colors.textSecondary },
                     matchMode === 'manual' && {
-                      color: colors.primaryAccent,
+                      color: colors.accentText,
                     },
                   ]}
                 >
@@ -263,7 +263,7 @@ export const CreatePingModal: React.FC<CreatePingModalProps> = ({
                       matchMode === 'auto'
                         ? isDark
                           ? '#FFFFFF'
-                          : colors.primaryAccent
+                          : colors.accentText
                         : colors.textSecondary
                     }
                   />
@@ -272,7 +272,7 @@ export const CreatePingModal: React.FC<CreatePingModalProps> = ({
                       styles.modeButtonTitle,
                       { color: colors.textSecondary },
                       matchMode === 'auto' && {
-                        color: colors.primaryAccent,
+                        color: colors.accentText,
                       },
                     ]}
                   >

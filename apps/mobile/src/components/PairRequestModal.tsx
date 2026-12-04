@@ -86,7 +86,7 @@ export const PairRequestModal: React.FC<PairRequestModalProps> = ({
               },
             ]}
           >
-            <Text style={[styles.infoText, { color: colors.primaryAccent }]}>
+            <Text style={[styles.infoText, { color: colors.accentText }]}>
               📍 Located ~{ping.distanceMeters || 50}m away from you
             </Text>
             {ping.cartShortageAmount && ping.cartShortageAmount > 0 ? (

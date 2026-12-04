@@ -111,7 +111,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             <View>
               <Text style={[styles.sheetTitle, { color: colors.textPrimary }]}>Change Location</Text>
               <Text
-                style={[styles.currentLocText, { color: colors.primaryAccent }]}
+                style={[styles.currentLocText, { color: colors.accentText }]}
                 numberOfLines={1}
               >
                 Current: {currentAddress}
@@ -147,7 +147,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                 Auto-detect current device coordinates
               </Text>
             </View>
-            <Text style={[styles.gpsArrow, { color: colors.primaryAccent }]}>→</Text>
+            <Text style={[styles.gpsArrow, { color: colors.accentText }]}>→</Text>
           </TouchableOpacity>
 
           {/* Custom Search Input */}
@@ -224,7 +224,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   <Text style={[styles.hubName, { color: colors.textPrimary }]}>{hub.name}</Text>
                   <Text style={[styles.hubCity, { color: colors.textMuted }]}>{hub.city}</Text>
                 </View>
-                <Text style={[styles.hubSelectText, { color: colors.primaryAccent }]}>Select</Text>
+                <Text style={[styles.hubSelectText, { color: colors.accentText }]}>Select</Text>
               </TouchableOpacity>
             ))}
           </ScrollView>

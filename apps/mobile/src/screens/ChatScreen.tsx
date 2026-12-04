@@ -151,7 +151,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           ]}
         >
           {!isMe && (
-            <Text style={[styles.senderHeader, { color: colors.primaryAccent }]}>
+            <Text style={[styles.senderHeader, { color: colors.accentText }]}>
               {item.senderName}
             </Text>
           )}
@@ -159,7 +159,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
             style={[
               styles.messageText,
               isMe
-                ? { color: isDark ? '#FFFFFF' : colors.primaryAccent, fontWeight: '500' }
+                ? { color: isDark ? '#FFFFFF' : colors.accentText, fontWeight: '500' }
                 : { color: colors.textPrimary },
             ]}
           >
@@ -190,7 +190,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
       {/* Top Header */}
       <View style={[styles.header, { borderBottomColor: colors.surfaceBorder }]}>
         <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
-          <Text style={[styles.backText, { color: colors.primaryAccent }]}>← Back</Text>
+          <Text style={[styles.backText, { color: colors.accentText }]}>← Back</Text>
         </TouchableOpacity>
 
         <View style={styles.headerCenter}>
@@ -200,7 +200,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           </View>
           <View style={styles.platformBadge}>
             <View style={[styles.platformDot, { backgroundColor: colors.primaryAccent }]} />
-            <Text style={[styles.platformName, { color: colors.primaryAccent }]}>
+            <Text style={[styles.platformName, { color: colors.accentText }]}>
               {meta.name} Pool Active
             </Text>
           </View>
@@ -220,7 +220,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         ]}
       >
         <View style={styles.synergyLeft}>
-          <Text style={[styles.synergyTitle, { color: colors.primaryAccent }]}>
+          <Text style={[styles.synergyTitle, { color: colors.accentText }]}>
             🤝 Order Pool Active
           </Text>
           <Text style={[styles.synergySubtitle, { color: colors.textSecondary }]}>
@@ -237,7 +237,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
             },
           ]}
         >
-          <Text style={[styles.platformLogoText, { color: colors.primaryAccent }]}>
+          <Text style={[styles.platformLogoText, { color: colors.accentText }]}>
             {meta.name[0]}
           </Text>
         </View>
@@ -277,7 +277,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
       >
         {isLoading && messages.length === 0 ? (
           <View style={styles.centerContainer}>
-            <ActivityIndicator size="small" color={colors.primaryAccent} />
+            <ActivityIndicator size="small" color={colors.accentText} />
             <Text style={[styles.loadingText, { color: colors.textMuted }]}>
               Opening cart pool chat...
             </Text>
@@ -285,7 +285,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         ) : messages.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={{ marginBottom: 12 }}>
-              <ChatIcon size={44} color={isDark ? '#FFFFFF' : colors.primaryAccent} />
+              <ChatIcon size={44} color={isDark ? '#FFFFFF' : colors.accentText} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
               Chat started with {partnerName}!

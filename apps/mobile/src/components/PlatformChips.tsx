@@ -36,7 +36,7 @@ export const PlatformChips: React.FC<PlatformChipsProps> = ({
 
         const activeBg = colors.sageSurface;
         const activeBorder = colors.sageBorder;
-        const activeText = colors.primaryAccent;
+        const activeText = colors.accentText;
 
         return (
           <TouchableOpacity

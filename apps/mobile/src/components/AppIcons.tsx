@@ -24,7 +24,7 @@ export const SettingsIcon: React.FC<AppIconProps> = ({ size = 22, color, onAccen
         : '#FFFFFF'
       : isDark
       ? '#FFFFFF'
-      : colors.primaryAccent);
+      : colors.accentText);
 
   return <Ionicons name="settings" size={size} color={iconColor} />;
 };
@@ -44,7 +44,7 @@ export const ChatIcon: React.FC<AppIconProps> = ({ size = 20, color, onAccent = 
         : '#FFFFFF'
       : isDark
       ? '#FFFFFF'
-      : colors.primaryAccent);
+      : colors.accentText);
 
   return <Ionicons name="chatbubble" size={size} color={iconColor} />;
 };
@@ -64,7 +64,7 @@ export const LightningIcon: React.FC<AppIconProps> = ({ size = 18, color, onAcce
         : '#FFFFFF'
       : isDark
       ? '#FFFFFF'
-      : colors.primaryAccent);
+      : colors.accentText);
 
   return <Ionicons name="flash" size={size} color={iconColor} />;
 };

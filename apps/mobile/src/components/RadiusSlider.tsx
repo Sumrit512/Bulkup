@@ -89,7 +89,7 @@ export const RadiusSlider: React.FC<RadiusSliderProps> = ({
     >
       <View style={styles.headerRow}>
         <View>
-          <Text style={[styles.title, { color: colors.primaryAccent }]}>SEARCH RADIUS</Text>
+          <Text style={[styles.title, { color: colors.accentText }]}>SEARCH RADIUS</Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
             Slide or tap to adjust zone
           </Text>
@@ -119,7 +119,7 @@ export const RadiusSlider: React.FC<RadiusSliderProps> = ({
               },
             ]}
           >
-            <Text style={[styles.valueNumber, { color: colors.primaryAccent }]}>
+            <Text style={[styles.valueNumber, { color: colors.accentText }]}>
               {radiusMeters >= 1000 ? `${(radiusMeters / 1000).toFixed(1)} km` : `${radiusMeters}m`}
             </Text>
           </View>
@@ -200,7 +200,7 @@ export const RadiusSlider: React.FC<RadiusSliderProps> = ({
                   styles.presetText,
                   { color: colors.textMuted },
                   isSelected && {
-                    color: colors.primaryAccent,
+                    color: colors.accentText,
                     fontWeight: '700',
                   },
                 ]}

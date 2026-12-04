@@ -45,7 +45,7 @@ export const PingCard: React.FC<PingCardProps> = ({
           ]}
         >
           <View style={[styles.dot, { backgroundColor: colors.primaryAccent }]} />
-          <Text style={[styles.platformName, { color: colors.primaryAccent }]}>
+          <Text style={[styles.platformName, { color: colors.accentText }]}>
             {meta.name}
           </Text>
         </View>
@@ -73,7 +73,7 @@ export const PingCard: React.FC<PingCardProps> = ({
             ]}
           >
             <Text style={[styles.shortageLabel, { color: colors.textMuted }]}>Short of</Text>
-            <Text style={[styles.shortageValue, { color: colors.primaryAccent }]}>
+            <Text style={[styles.shortageValue, { color: colors.accentText }]}>
               ₹{ping.cartShortageAmount}
             </Text>
           </View>
@@ -92,7 +92,7 @@ export const PingCard: React.FC<PingCardProps> = ({
         <View style={styles.modeTag}>
           {ping.matchMode === 'auto' ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <LightningIcon size={11} color={isDark ? '#FFFFFF' : colors.primaryAccent} />
+              <LightningIcon size={11} color={isDark ? '#FFFFFF' : colors.accentText} />
               <Text style={[styles.modeText, { color: colors.textMuted }]}>
                 Auto-match ready
               </Text>
