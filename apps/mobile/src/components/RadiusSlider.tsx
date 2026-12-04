@@ -8,7 +8,7 @@ import {
   GestureResponderEvent,
   PanResponderGestureState,
 } from 'react-native';
-import { RADIUS, SPACING } from '../theme/colors';
+import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 
 interface RadiusSliderProps {
@@ -31,6 +31,7 @@ export const RadiusSlider: React.FC<RadiusSliderProps> = ({
 }) => {
   const { colors, isDark } = useTheme();
   const [trackWidth, setTrackWidth] = useState<number>(300);
+  const [showPresets, setShowPresets] = useState(false);
   const startRadiusRef = useRef<number>(radiusMeters);
 
   const handleStep = (delta: number) => {
@@ -78,198 +79,172 @@ export const RadiusSlider: React.FC<RadiusSliderProps> = ({
   const percentage = Math.min(Math.max(((radiusMeters - 10) / (1000 - 10)) * 100, 0), 100);
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.surfaceBorder,
-        },
-      ]}
-    >
+    <View style={[styles.card, cardStyle(colors)]}>
+      {/* Row 1: label + stepper */}
       <View style={styles.headerRow}>
-        <View>
-          <Text style={[styles.title, { color: colors.accentText }]}>SEARCH RADIUS</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Slide or tap to adjust zone
-          </Text>
-        </View>
+        <Text style={[TYPE.section, { color: colors.textSecondary }]}>Search radius</Text>
 
         <View style={styles.stepperContainer}>
           <TouchableOpacity
-            style={[
-              styles.stepBtn,
-              {
-                backgroundColor: colors.surfaceLight,
-                borderColor: colors.surfaceBorder,
-              },
-            ]}
+            style={[styles.stepBtn, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}
             onPress={() => handleStep(-25)}
             activeOpacity={0.7}
+            accessibilityLabel="Decrease radius"
           >
             <Text style={[styles.stepBtnText, { color: colors.textPrimary }]}>−</Text>
           </TouchableOpacity>
 
-          <View
-            style={[
-              styles.valueBadge,
-              {
-                backgroundColor: colors.sageSurface,
-                borderColor: colors.sageBorder,
-              },
-            ]}
-          >
+          <View style={[styles.valueBadge, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>
             <Text style={[styles.valueNumber, { color: colors.accentText }]}>
               {radiusMeters >= 1000 ? `${(radiusMeters / 1000).toFixed(1)} km` : `${radiusMeters}m`}
             </Text>
           </View>
 
           <TouchableOpacity
-            style={[
-              styles.stepBtn,
-              {
-                backgroundColor: colors.surfaceLight,
-                borderColor: colors.surfaceBorder,
-              },
-            ]}
+            style={[styles.stepBtn, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}
             onPress={() => handleStep(25)}
             activeOpacity={0.7}
+            accessibilityLabel="Increase radius"
           >
             <Text style={[styles.stepBtnText, { color: colors.textPrimary }]}>+</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Draggable & touch-interactive slider track */}
-      <View
-        style={styles.touchArea}
-        onLayout={(e) => {
-          const width = e.nativeEvent.layout.width;
-          if (width > 0) setTrackWidth(width);
-        }}
-        {...panResponder.panHandlers}
-      >
-        <View style={[styles.trackBackground, { backgroundColor: colors.surfaceLight }]}>
+      {/* Row 2: slider + presets toggle */}
+      <View style={styles.sliderRow}>
+        <View
+          style={styles.touchArea}
+          onLayout={(e) => {
+            const width = e.nativeEvent.layout.width;
+            if (width > 0) setTrackWidth(width);
+          }}
+          {...panResponder.panHandlers}
+        >
+          <View style={[styles.trackBackground, { backgroundColor: colors.surfaceLight }]}>
+            <View
+              style={[
+                styles.trackFill,
+                {
+                  width: `${percentage}%`,
+                  backgroundColor: colors.primaryAccent,
+                  shadowColor: colors.primaryAccent,
+                },
+              ]}
+            />
+          </View>
           <View
             style={[
-              styles.trackFill,
+              styles.thumbIndicator,
               {
-                width: `${percentage}%`,
-                backgroundColor: colors.primaryAccent,
+                left: `${percentage}%`,
+                transform: [{ translateX: -10 }],
+                backgroundColor: isDark ? '#FFFFFF' : colors.surface,
+                borderColor: colors.primaryAccent,
                 shadowColor: colors.primaryAccent,
               },
             ]}
-          />
+          >
+            <View style={[styles.thumbCenterDot, { backgroundColor: colors.primaryAccent }]} />
+          </View>
         </View>
-        <View
-          style={[
-            styles.thumbIndicator,
-            {
-              left: `${percentage}%`,
-              transform: [{ translateX: -10 }],
-              backgroundColor: isDark ? '#FFFFFF' : colors.surface,
-              borderColor: colors.primaryAccent,
-              shadowColor: colors.primaryAccent,
-            },
-          ]}
+
+        <TouchableOpacity
+          onPress={() => setShowPresets((v) => !v)}
+          style={styles.presetsToggle}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showPresets }}
         >
-          <View style={[styles.thumbCenterDot, { backgroundColor: colors.primaryAccent }]} />
-        </View>
+          <Text style={[styles.presetsToggleText, { color: colors.accentText }]}>
+            Presets {showPresets ? '▴' : '▾'}
+          </Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Quick preset chips */}
-      <View style={styles.presetRow}>
-        {PRESETS.map((p) => {
-          const isSelected = radiusMeters === p.value;
-          return (
-            <TouchableOpacity
-              key={p.value}
-              onPress={() => onChangeRadius(p.value)}
-              style={[
-                styles.presetChip,
-                { backgroundColor: colors.surfaceLight },
-                isSelected && {
-                  backgroundColor: colors.sageSurface,
-                  borderColor: colors.sageBorder,
-                },
-              ]}
-              activeOpacity={0.7}
-            >
-              <Text
+      {showPresets && (
+        <View style={styles.presetRow}>
+          {PRESETS.map((p) => {
+            const isSelected = radiusMeters === p.value;
+            return (
+              <TouchableOpacity
+                key={p.value}
+                onPress={() => onChangeRadius(p.value)}
                 style={[
-                  styles.presetText,
-                  { color: colors.textMuted },
-                  isSelected && {
-                    color: colors.accentText,
-                    fontWeight: '700',
-                  },
+                  styles.presetChip,
+                  { backgroundColor: colors.surfaceLight },
+                  isSelected && { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder },
                 ]}
+                activeOpacity={0.7}
               >
-                {p.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+                <Text
+                  style={[
+                    styles.presetText,
+                    { color: colors.textSecondary },
+                    isSelected && { color: colors.accentText, fontWeight: '700' },
+                  ]}
+                >
+                  {p.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: RADIUS.lg,
-    padding: SPACING.md,
-    borderWidth: 1,
-    marginVertical: SPACING.xs,
+    padding: SP.md,
+    marginVertical: SP.xs,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SPACING.xs,
-  },
-  title: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-  },
-  subtitle: {
-    fontSize: 12,
-    marginTop: 2,
   },
   stepperContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: SP.sm,
   },
   stepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: RADIUS.sm,
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    borderRadius: R.sm,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepBtnText: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '700',
-    lineHeight: 18,
+    lineHeight: 20,
   },
   valueBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.sm,
+    minWidth: 64,
+    alignItems: 'center',
+    paddingHorizontal: SP.md,
+    paddingVertical: SP.sm,
+    borderRadius: R.sm,
     borderWidth: 1,
   },
   valueNumber: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
   },
+  sliderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SP.md,
+  },
   touchArea: {
-    height: 38,
+    flex: 1,
+    height: MIN_TOUCH,
     justifyContent: 'center',
     position: 'relative',
-    marginVertical: 4,
   },
   trackBackground: {
     height: 6,
@@ -300,22 +275,32 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
   },
+  presetsToggle: {
+    minHeight: MIN_TOUCH,
+    minWidth: MIN_TOUCH,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  presetsToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
   presetRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 4,
-    marginTop: 6,
+    gap: SP.xs,
+    marginTop: SP.xs,
   },
   presetChip: {
     flex: 1,
-    paddingVertical: 6,
-    borderRadius: RADIUS.sm,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    borderRadius: R.sm,
     borderWidth: 1,
     borderColor: 'transparent',
     alignItems: 'center',
   },
   presetText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '400',
   },
 });

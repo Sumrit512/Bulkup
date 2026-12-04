@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Animated, Easing, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Animated, Easing, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { Ping, PLATFORMS } from '@bulkup/shared';
 import { RADIUS } from '../theme/colors';
 import { useTheme } from '../context/ThemeContext';
@@ -62,7 +62,9 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
     outputRange: ['0deg', '360deg'],
   });
 
-  const radarSize = 240;
+  // The radar is the visual centre of the screen: fill the available width (capped).
+  const { width: windowWidth } = useWindowDimensions();
+  const radarSize = Math.min(Math.max(windowWidth - 48, 240), 340);
   const center = radarSize / 2;
 
   const crosshairBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.05)';
