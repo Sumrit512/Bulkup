@@ -15,7 +15,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
   pings,
   onSelectPing,
 }) => {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   // Pulse animations
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const rotateAnim = useRef(new Animated.Value(0)).current;
@@ -36,7 +36,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
-          toValue: 1.15,
+          toValue: 1.7,
           duration: 1200,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: true,
@@ -67,7 +67,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
   const radarSize = Math.min(Math.max(windowWidth - 48, 240), 340);
   const center = radarSize / 2;
 
-  const crosshairBg = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.05)';
+  const crosshairBg = colors.surfaceBorder;
 
   return (
     <View style={styles.container}>
@@ -97,7 +97,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
             {
               width: radarSize,
               height: radarSize,
-              borderColor: colors.surfaceBorder,
+              borderColor: colors.sageBorder,
             },
           ]}
         />
@@ -107,7 +107,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
             {
               width: radarSize * 0.72,
               height: radarSize * 0.72,
-              borderColor: colors.surfaceBorder,
+              borderColor: colors.sageBorder,
             },
           ]}
         />
@@ -117,7 +117,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
             {
               width: radarSize * 0.42,
               height: radarSize * 0.42,
-              borderColor: colors.surfaceBorder,
+              borderColor: colors.sageBorder,
             },
           ]}
         />
@@ -154,6 +154,7 @@ export const RadarScanner: React.FC<RadarScannerProps> = ({
             styles.centerGlow,
             {
               backgroundColor: colors.accentGlow,
+              opacity: pulseAnim.interpolate({ inputRange: [1, 1.7], outputRange: [1, 0.25] }),
               transform: [{ scale: pulseAnim }],
             },
           ]}
@@ -228,7 +229,7 @@ const styles = StyleSheet.create({
   ring: {
     position: 'absolute',
     borderRadius: RADIUS.full,
-    borderWidth: 1,
+    borderWidth: 1.5,
   },
   crosshair: {
     position: 'absolute',
@@ -259,9 +260,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
   },
   centerDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
     position: 'absolute',
     shadowOpacity: 1,
     shadowRadius: 6,
