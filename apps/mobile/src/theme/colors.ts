@@ -150,15 +150,26 @@ export const LIGHT_COLORS: ThemeColors = {
 export type ThemeMode = 'dark' | 'light';
 export type PlatformTheme = 'all' | 'blinkit' | 'zepto' | 'zomato';
 
-type PlatformOverride = Pick<
+type AccentOverride = Pick<
+  ThemeColors,
+  'primaryAccent' | 'accentText' | 'accentGlow' | 'sageSurface' | 'sageBorder' | 'buttonText'
+>;
+
+type NeutralOverride = Pick<
   ThemeColors,
   | 'background' | 'surface' | 'surfaceLight' | 'surfaceBorder' | 'surfaceElevated'
   | 'textPrimary' | 'textSecondary' | 'textMuted'
-  | 'primaryAccent' | 'accentText' | 'accentGlow'
-  | 'sageSurface' | 'sageBorder' | 'buttonText'
 >;
 
-const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>, PlatformOverride>> = {
+type PlatformKey = Exclude<PlatformTheme, 'all'>;
+
+// Dark mode tints the whole screen per platform (accent + neutrals).
+// Light mode keeps the neutral background/surface/text from LIGHT_COLORS for every
+// platform, so it only overrides accent tokens.
+const PLATFORM_OVERRIDES: {
+  dark: Record<PlatformKey, AccentOverride & NeutralOverride>;
+  light: Record<PlatformKey, AccentOverride>;
+} = {
   dark: {
     blinkit: {
       background: '#16140A',
@@ -211,14 +222,6 @@ const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>
   },
   light: {
     blinkit: {
-      background: '#FFFBEB',
-      surface: '#FFFFFF',
-      surfaceLight: '#FFF3C4',
-      surfaceBorder: '#F0E2A8',
-      surfaceElevated: '#FFFFFF',
-      textPrimary: '#241E00',
-      textSecondary: '#5E5420',
-      textMuted: '#796E3F', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#F8CB46',
       accentText: '#7A5C00',
       accentGlow: 'rgba(248,203,70,0.4)',
@@ -227,14 +230,6 @@ const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>
       buttonText: '#241E00',
     },
     zepto: {
-      background: '#F8F3FF',
-      surface: '#FFFFFF',
-      surfaceLight: '#EFE4FB',
-      surfaceBorder: '#DCC9F2',
-      surfaceElevated: '#FFFFFF',
-      textPrimary: '#1E0F2E',
-      textSecondary: '#573C75',
-      textMuted: '#745F8E', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#7B2CBF',
       accentText: '#7B2CBF',
       accentGlow: 'rgba(123,44,191,0.25)',
@@ -243,14 +238,6 @@ const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>
       buttonText: '#FFFFFF',
     },
     zomato: {
-      background: '#FFF5F6',
-      surface: '#FFFFFF',
-      surfaceLight: '#FFE6E9',
-      surfaceBorder: '#F5C9CF',
-      surfaceElevated: '#FFFFFF',
-      textPrimary: '#2A0A0F',
-      textSecondary: '#7A3A43',
-      textMuted: '#915B65', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#E23744',
       accentText: '#C42434',
       accentGlow: 'rgba(226,55,68,0.28)',
@@ -264,6 +251,7 @@ const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>
 export function getThemeColors(mode: ThemeMode, platform: PlatformTheme | null): ThemeColors {
   const base = mode === 'dark' ? DARK_COLORS : LIGHT_COLORS;
   if (!platform || platform === 'all') return base;
+  // Light mode: override holds accent tokens only, so background/surface/text stay neutral.
   const override = PLATFORM_OVERRIDES[mode][platform];
   return {
     ...base,
