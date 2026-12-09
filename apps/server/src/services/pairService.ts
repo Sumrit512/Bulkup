@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { PairRequest, PairRequestStatus, Platform, ChatMessage } from '@bulkup/shared';
 import { PairRequestModel } from '../models/PairRequest';
 import { ChatMessageModel } from '../models/ChatMessage';
+import { PingModel } from '../models/Ping';
 import { isMongoConnected } from '../config/db';
 import crypto from 'crypto';
 
@@ -37,21 +38,54 @@ export class PairService {
     pingId: string;
     requesterId: string;
     requesterName: string;
+    requesterAvatar?: string;
     targetUserId: string;
     targetUserName?: string;
+    targetUserAvatar?: string;
     platform: Platform;
     message?: string;
+    isDemo?: boolean;
+    skipAutoAcceptSimulation?: boolean;
   }): Promise<PairRequest> {
+    // Check if an active pending/accepted request already exists from this requester for this ping
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(params.pingId)) {
+      const existing = await PairRequestModel.findOne({
+        pingId: params.pingId,
+        requesterId: params.requesterId,
+        status: { $in: ['pending', 'accepted'] },
+      }).lean();
+      if (existing) {
+        return {
+          ...(existing as any),
+          id: (existing as any)._id.toString(),
+          pingId: (existing as any).pingId?.toString?.() || params.pingId,
+        };
+      }
+    } else {
+      const existing = inMemoryPairRequests.find(
+        (r) =>
+          r.pingId === params.pingId &&
+          r.requesterId === params.requesterId &&
+          (r.status === 'pending' || r.status === 'accepted')
+      );
+      if (existing) return existing;
+    }
+
+    const isDemo = Boolean(params.isDemo || params.targetUserId.startsWith('user_'));
+
     const pairData: any = {
       pingId: params.pingId,
       requesterId: params.requesterId,
       requesterName: params.requesterName,
-      requesterAvatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${params.requesterId}`,
+      requesterAvatar:
+        params.requesterAvatar || `https://api.dicebear.com/7.x/bottts/svg?seed=${params.requesterId}`,
       targetUserId: params.targetUserId,
       targetUserName: params.targetUserName || 'Neighbor',
-      targetUserAvatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${params.targetUserId}`,
+      targetUserAvatar:
+        params.targetUserAvatar || `https://api.dicebear.com/7.x/bottts/svg?seed=${params.targetUserId}`,
       platform: params.platform,
       status: 'pending' as PairRequestStatus,
+      isDemo,
       message: params.message || 'Hey! Want to combine our orders and split delivery?',
       createdAt: new Date(),
     };
@@ -74,8 +108,8 @@ export class PairService {
     };
     inMemoryPairRequests.unshift(memoryRequest);
 
-    // If target is a demo seeded neighbor, auto-accept after 2 seconds & send greeting
-    if (params.targetUserId.startsWith('user_') && params.targetUserId !== 'user_local_me') {
+    // If target is a demo seeded neighbor and caller didn't opt out, auto-accept after ~1.8s
+    if (isDemo && !params.skipAutoAcceptSimulation) {
       setTimeout(async () => {
         try {
           await PairService.updateStatus(createdId, params.targetUserId, 'accepted');
@@ -121,18 +155,33 @@ export class PairService {
   }
 
   /**
-   * Update request status (accepted / declined)
+   * Update request status (accepted / declined) with ownership check
    */
   static async updateStatus(
     requestId: string,
-    targetUserId: string,
+    actorUserId: string,
     status: PairRequestStatus
   ): Promise<PairRequest | null> {
+    const existing = await this.getById(requestId);
+    if (!existing) {
+      return null;
+    }
+
+    const canAct =
+      existing.targetUserId === actorUserId ||
+      (Boolean(existing.isDemo) && existing.requesterId === actorUserId);
+
+    if (!canAct) {
+      return null;
+    }
+
     const memReq = inMemoryPairRequests.find((r) => r.id === requestId);
     if (memReq) {
       memReq.status = status;
       memReq.updatedAt = new Date();
     }
+
+    let result: PairRequest | null = memReq || existing;
 
     if (isMongoConnected() && mongoose.Types.ObjectId.isValid(requestId)) {
       try {
@@ -143,7 +192,7 @@ export class PairService {
         ).lean();
 
         if (doc) {
-          return {
+          result = {
             ...(doc as any),
             id: (doc as any)._id.toString(),
           };
@@ -153,7 +202,20 @@ export class PairService {
       }
     }
 
-    return memReq || null;
+    // Mark real (non-demo) pings as paired when accepted so strangers stop requesting them
+    if (
+      status === 'accepted' &&
+      !existing.isDemo &&
+      isMongoConnected() &&
+      mongoose.Types.ObjectId.isValid(existing.pingId?.toString())
+    ) {
+      await PingModel.updateOne(
+        { _id: existing.pingId, status: 'active' },
+        { $set: { status: 'paired' } }
+      ).catch(() => {});
+    }
+
+    return result;
   }
 
   /**
@@ -190,39 +252,39 @@ export class PairService {
     };
     inMemoryChatMessages.push(memoryMsg);
 
-    // If sent by the host to a demo user, simulate realistic peer reply after 2 seconds
-    if (params.senderId === 'user_local_me') {
-      setTimeout(async () => {
-        try {
-          const req = await PairService.getById(params.pairRequestId);
-          if (req) {
-            const peerId = req.requesterId === params.senderId ? req.targetUserId : req.requesterId;
-            const peerName = req.requesterId === params.senderId ? (req.targetUserName || 'Partner') : req.requesterName;
+    // Simulate realistic peer reply ONLY for demo bot pairs when the real user sends a message
+    const pairReq = await PairService.getById(params.pairRequestId);
+    if (pairReq?.isDemo) {
+      const peerId = pairReq.requesterId === params.senderId ? pairReq.targetUserId : pairReq.requesterId;
+      const peerName =
+        pairReq.requesterId === params.senderId ? (pairReq.targetUserName || 'Partner') : pairReq.requesterName;
 
-            if (peerId.startsWith('user_') && peerId !== 'user_local_me') {
-              const lower = params.text.toLowerCase();
-              let chosenReply = `Got it! Adding that to our ${req.platform.toUpperCase()} cart now. Let me know if you need anything else! 🙌`;
+      // Only reply if the sender is the human requester, not the demo bot itself
+      if (params.senderId === pairReq.requesterId && peerId !== params.senderId) {
+        setTimeout(async () => {
+          try {
+            const lower = params.text.toLowerCase();
+            let chosenReply = `Got it! Adding that to our ${pairReq.platform.toUpperCase()} cart now. Let me know if you need anything else! 🙌`;
 
-              if (lower.includes('flat') || lower.includes('tower') || lower.includes('door') || lower.includes('drop')) {
-                chosenReply = `Noted! I will ask the delivery rider to deliver to your door/flat as well once it arrives. 📍`;
-              } else if (lower.includes('upi') || lower.includes('pay') || lower.includes('₹') || lower.includes('split')) {
-                chosenReply = `Received payment details! I'll complete checkout right away. Saved on delivery fee! 🎉`;
-              } else if (lower.includes('milk') || lower.includes('bread') || lower.includes('eggs') || lower.includes('chips')) {
-                chosenReply = `Added to cart! That brings our total right to the free delivery threshold. Placed order! 🚀`;
-              }
-
-              await PairService.sendMessage({
-                pairRequestId: params.pairRequestId,
-                senderId: peerId,
-                senderName: peerName,
-                text: chosenReply,
-              });
+            if (lower.includes('flat') || lower.includes('tower') || lower.includes('door') || lower.includes('drop')) {
+              chosenReply = `Noted! I will ask the delivery rider to deliver to your door/flat as well once it arrives. 📍`;
+            } else if (lower.includes('upi') || lower.includes('pay') || lower.includes('₹') || lower.includes('split')) {
+              chosenReply = `Received payment details! I'll complete checkout right away. Saved on delivery fee! 🎉`;
+            } else if (lower.includes('milk') || lower.includes('bread') || lower.includes('eggs') || lower.includes('chips')) {
+              chosenReply = `Added to cart! That brings our total right to the free delivery threshold. Placed order! 🚀`;
             }
+
+            await PairService.sendMessage({
+              pairRequestId: params.pairRequestId,
+              senderId: peerId,
+              senderName: peerName,
+              text: chosenReply,
+            });
+          } catch (e) {
+            console.warn('Error in simulated reply:', e);
           }
-        } catch (e) {
-          console.warn('Error in simulated reply:', e);
-        }
-      }, 2000);
+        }, 2000);
+      }
     }
 
     return memoryMsg;

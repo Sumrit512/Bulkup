@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { PairRequest } from '@bulkup/shared';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
+import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LocationProvider } from './src/context/LocationContext';
 import { PingsProvider } from './src/context/PingsContext';
+import { AuthScreen } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { MyPingsScreen } from './src/screens/MyPingsScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
@@ -46,20 +48,47 @@ function MainApp() {
   );
 }
 
+function RootRouter() {
+  const { isInitializing, isAuthenticated } = useAuth();
+  const { colors, isDark } = useTheme();
+
+  if (isInitializing) {
+    return (
+      <View style={[styles.loadingWrap, { backgroundColor: colors.background }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <ActivityIndicator size="large" color={colors.primaryAccent} />
+      </View>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <AuthScreen />;
+  }
+
+  return <MainApp />;
+}
+
 export default function App() {
   return (
-    <LocationProvider>
-      <PingsProvider>
-        <ThemeProvider>
-          <MainApp />
-        </ThemeProvider>
-      </PingsProvider>
-    </LocationProvider>
+    <AuthProvider>
+      <LocationProvider>
+        <PingsProvider>
+          <ThemeProvider>
+            <RootRouter />
+          </ThemeProvider>
+        </PingsProvider>
+      </LocationProvider>
+    </AuthProvider>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  loadingWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

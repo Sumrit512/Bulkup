@@ -16,3 +16,7 @@ services:
         value: production
       - key: MONGODB_URI
         sync: false # Enter your MongoDB Atlas production URI (e.g. .../bulkup_prod) in Render Dashboard
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WHATSAPP_ADMIN_KEY
+        generateValue: true

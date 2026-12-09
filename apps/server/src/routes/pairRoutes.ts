@@ -1,40 +1,78 @@
-import { Router, Request, Response } from 'express';
+import { Router, Response } from 'express';
+import {
+  AuthenticatedRequest,
+  requireAuth,
+  requireProfileName,
+} from '../middleware/auth';
 import { PairService } from '../services/pairService';
+import { PingService } from '../services/pingService';
 
 const router = Router();
 
-// POST /api/pairs/request (send manual pair request)
-router.post('/request', async (req: Request, res: Response) => {
-  try {
-    const { pingId, requesterId, requesterName, targetUserId, targetUserName, platform, message } = req.body;
+// POST /api/pairs/request — Requires verified account AND profile name before sending pair request
+router.post(
+  '/request',
+  requireAuth,
+  requireProfileName,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const user = req.user!;
+      const { pingId, message } = req.body;
 
-    if (!pingId || !requesterId || !targetUserId || !platform) {
-      return res.status(400).json({
-        error: 'pingId, requesterId, targetUserId, and platform are required',
+      if (!pingId) {
+        return res.status(400).json({
+          error: 'pingId is required',
+        });
+      }
+
+      const targetPing = await PingService.getById(String(pingId));
+      if (!targetPing || targetPing.status !== 'active') {
+        return res.status(404).json({
+          error: 'PING_UNAVAILABLE',
+          message: 'This cart ping is no longer active.',
+        });
+      }
+
+      if (targetPing.userId === user.id) {
+        return res.status(400).json({
+          error: 'SELF_PAIR_NOT_ALLOWED',
+          message: 'You cannot send a pair request to your own ping.',
+        });
+      }
+
+      const pairReq = await PairService.requestPair({
+        pingId: targetPing.id,
+        requesterId: user.id,
+        requesterName: user.name,
+        requesterAvatar: user.avatar,
+        targetUserId: targetPing.userId,
+        targetUserName: targetPing.userName,
+        targetUserAvatar: targetPing.userAvatar,
+        platform: targetPing.platform,
+        isDemo: Boolean(targetPing.isDemo),
+        message,
       });
+
+      return res.status(201).json({ success: true, data: pairReq });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
     }
+  }
+);
 
-    const pairReq = await PairService.requestPair({
-      pingId,
-      requesterId,
-      requesterName: requesterName || 'Anonymous',
-      targetUserId,
-      targetUserName,
-      platform,
-      message,
-    });
-
-    return res.status(201).json({ success: true, data: pairReq });
+// GET /api/pairs/my (plus legacy /user/:userId scoped cleanly to authenticated user)
+router.get('/my', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const requests = await PairService.getUserRequests(req.user!.id);
+    return res.json({ success: true, data: requests });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
 });
 
-// GET /api/pairs/user/:userId
-router.get('/user/:userId', async (req: Request, res: Response) => {
+router.get('/user/:userId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = req.params.userId as string;
-    const requests = await PairService.getUserRequests(userId);
+    const requests = await PairService.getUserRequests(req.user!.id);
     return res.json({ success: true, data: requests });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
@@ -42,16 +80,16 @@ router.get('/user/:userId', async (req: Request, res: Response) => {
 });
 
 // PATCH /api/pairs/:id/respond (accept or decline)
-router.patch('/:id/respond', async (req: Request, res: Response) => {
+router.patch('/:id/respond', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id as string;
-    const { targetUserId, status } = req.body;
+    const { status } = req.body;
 
-    if (!targetUserId || !['accepted', 'declined'].includes(status)) {
-      return res.status(400).json({ error: 'targetUserId and valid status (accepted/declined) required' });
+    if (!['accepted', 'declined', 'completed'].includes(status)) {
+      return res.status(400).json({ error: 'Valid status (accepted/declined/completed) required' });
     }
 
-    const updated = await PairService.updateStatus(id, targetUserId, status);
+    const updated = await PairService.updateStatus(id, req.user!.id, status);
     if (!updated) {
       return res.status(404).json({ error: 'Pair request not found or unauthorized' });
     }
@@ -62,21 +100,31 @@ router.patch('/:id/respond', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/pairs/:id/messages (future chat integration ready)
-router.post('/:id/messages', async (req: Request, res: Response) => {
+// POST /api/pairs/:id/messages
+router.post('/:id/messages', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id as string;
-    const { senderId, senderName, text } = req.body;
+    const { text } = req.body;
 
-    if (!senderId || !text) {
-      return res.status(400).json({ error: 'senderId and text required' });
+    if (!text || !String(text).trim()) {
+      return res.status(400).json({ error: 'Message text is required' });
+    }
+
+    const pair = await PairService.getById(id);
+    if (!pair) {
+      return res.status(404).json({ error: 'Pair conversation not found' });
+    }
+
+    const user = req.user!;
+    if (pair.requesterId !== user.id && pair.targetUserId !== user.id) {
+      return res.status(403).json({ error: 'Not authorized for this conversation' });
     }
 
     const msg = await PairService.sendMessage({
       pairRequestId: id,
-      senderId,
-      senderName: senderName || 'User',
-      text,
+      senderId: user.id,
+      senderName: user.name || 'Neighbor',
+      text: String(text).trim(),
     });
 
     return res.status(201).json({ success: true, data: msg });
@@ -86,9 +134,19 @@ router.post('/:id/messages', async (req: Request, res: Response) => {
 });
 
 // GET /api/pairs/:id/messages
-router.get('/:id/messages', async (req: Request, res: Response) => {
+router.get('/:id/messages', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id as string;
+    const pair = await PairService.getById(id);
+    if (!pair) {
+      return res.status(404).json({ error: 'Pair conversation not found' });
+    }
+
+    const user = req.user!;
+    if (pair.requesterId !== user.id && pair.targetUserId !== user.id) {
+      return res.status(403).json({ error: 'Not authorized for this conversation' });
+    }
+
     const messages = await PairService.getMessages(id);
     return res.json({ success: true, data: messages });
   } catch (err: any) {

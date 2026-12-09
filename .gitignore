@@ -8,6 +8,10 @@ node_modules/
 dist/
 web-build/
 
+# WhatsApp Web session cache (local fallback)
+.whatsapp_auth/
+auth_info_baileys/
+
 # Environment
 .env
 .env.local

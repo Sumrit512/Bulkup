@@ -16,7 +16,8 @@ import { PairRequest, ChatMessage, PLATFORMS } from '@bulkup/shared';
 import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { ChatIcon } from '../components/AppIcons';
-import { api, CURRENT_USER } from '../services/api';
+import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 interface ChatScreenProps {
   pairRequest: PairRequest;
@@ -32,13 +33,14 @@ const QUICK_ACTIONS = [
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) => {
   const { colors, isDark } = useTheme();
+  const { user } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const flatListRef = useRef<FlatList>(null);
 
-  const isRequester = pairRequest.requesterId === CURRENT_USER.id;
+  const isRequester = pairRequest.requesterId === user?.id;
   const partnerName = isRequester
     ? pairRequest.targetUserName || 'Partner'
     : pairRequest.requesterName;
@@ -90,8 +92,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     const optimisticMsg: ChatMessage = {
       id: `temp_${Date.now()}`,
       pairRequestId: pairRequest.id,
-      senderId: CURRENT_USER.id,
-      senderName: CURRENT_USER.name,
+      senderId: user?.id || '',
+      senderName: user?.name || 'You',
       text,
       createdAt: new Date().toISOString(),
     };
@@ -121,7 +123,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   };
 
   const renderMessageItem = ({ item }: { item: ChatMessage }) => {
-    const isMe = item.senderId === CURRENT_USER.id;
+    const isMe = item.senderId === user?.id;
 
     return (
       <View

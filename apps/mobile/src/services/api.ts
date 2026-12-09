@@ -1,6 +1,17 @@
 import { Platform as RNPlatform } from 'react-native';
 import Constants from 'expo-constants';
-import { Ping, PairRequest, Platform, CreatePingDTO, PairRequestStatus, ChatMessage } from '@bulkup/shared';
+import {
+  ChatMessage,
+  CreatePingDTO,
+  PairRequest,
+  PairRequestStatus,
+  Ping,
+  Platform,
+  RequestOtpResponse,
+  UpdateProfileDTO,
+  UserProfile,
+  VerifyOtpResponse,
+} from '@bulkup/shared';
 
 // Determine default host based on runtime platform & Expo host IP
 const getDefaultBaseUrl = () => {
@@ -37,14 +48,106 @@ const getDefaultBaseUrl = () => {
 
 export const API_BASE_URL = getDefaultBaseUrl();
 
-// Current active demo user
-export const CURRENT_USER = {
-  id: 'user_local_me',
-  name: 'You (Host)',
-  avatar: 'https://api.dicebear.com/7.x/bottts/svg?seed=user_local_me',
-};
+let authToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setApiAuthToken(token: string | null) {
+  authToken = token;
+}
+
+export function setApiUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
+export class ApiRequestError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    ...extra,
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+  };
+}
+
+async function parseJsonOrThrow<T>(res: Response, triggerLogoutOn401 = true): Promise<T> {
+  let json: any = null;
+  try {
+    json = await res.json();
+  } catch {
+    json = null;
+  }
+
+  if (!res.ok) {
+    if (res.status === 401 && triggerLogoutOn401 && authToken && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    throw new ApiRequestError(
+      res.status,
+      json?.message || json?.error || `HTTP error ${res.status}`,
+      json?.error
+    );
+  }
+
+  return json as T;
+}
 
 export const api = {
+  /**
+   * Request a 6-digit OTP sent to user's WhatsApp
+   */
+  async requestOtp(phone: string): Promise<RequestOtpResponse> {
+    const res = await fetch(`${API_BASE_URL}/api/auth/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone }),
+    });
+    return parseJsonOrThrow<RequestOtpResponse>(res, false);
+  },
+
+  /**
+   * Verify 6-digit WhatsApp OTP and sign in / register
+   */
+  async verifyOtp(phone: string, code: string): Promise<VerifyOtpResponse> {
+    const res = await fetch(`${API_BASE_URL}/api/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, code }),
+    });
+    return parseJsonOrThrow<VerifyOtpResponse>(res, false);
+  },
+
+  /**
+   * Fetch current authenticated user profile
+   */
+  async getMe(): Promise<UserProfile> {
+    const res = await fetch(`${API_BASE_URL}/api/users/me`, {
+      headers: authHeaders(),
+    });
+    const json = await parseJsonOrThrow<{ success: boolean; user: UserProfile }>(res);
+    return json.user;
+  },
+
+  /**
+   * Update profile details (name, avatar, upiId, building)
+   */
+  async updateProfile(dto: UpdateProfileDTO): Promise<UserProfile> {
+    const res = await fetch(`${API_BASE_URL}/api/users/me`, {
+      method: 'PATCH',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(dto),
+    });
+    const json = await parseJsonOrThrow<{ success: boolean; user: UserProfile }>(res);
+    return json.user;
+  },
+
   /**
    * Fetch pings within specified radius (10m - 1000m)
    */
@@ -63,9 +166,10 @@ export const api = {
         url.searchParams.set('platform', platform);
       }
 
-      const res = await fetch(url.toString());
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const json = await res.json();
+      const res = await fetch(url.toString(), {
+        headers: authHeaders(),
+      });
+      const json = await parseJsonOrThrow<{ data?: Ping[] }>(res, false);
       return json.data || [];
     } catch (err) {
       console.warn('[API] Could not fetch nearby pings:', err);
@@ -74,45 +178,28 @@ export const api = {
   },
 
   /**
-   * Create a new ping
+   * Create a new ping (requires user profile name)
    */
-  async createPing(dto: CreatePingDTO): Promise<Ping | null> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/pings`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': CURRENT_USER.id,
-          'x-user-name': CURRENT_USER.name,
-        },
-        body: JSON.stringify({
-          ...dto,
-          userId: CURRENT_USER.id,
-          userName: CURRENT_USER.name,
-          userAvatar: CURRENT_USER.avatar,
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const json = await res.json();
-      return json.data;
-    } catch (err) {
-      console.warn('[API] Could not create ping:', err);
-      return null;
-    }
+  async createPing(dto: CreatePingDTO): Promise<Ping> {
+    const res = await fetch(`${API_BASE_URL}/api/pings`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(dto),
+    });
+    const json = await parseJsonOrThrow<{ data: Ping }>(res);
+    return json.data;
   },
 
   /**
-   * Get user's own pings
+   * Get current user's own pings
    */
   async getMyPings(): Promise<Ping[]> {
+    if (!authToken) return [];
     try {
       const res = await fetch(`${API_BASE_URL}/api/pings/my`, {
-        headers: {
-          'x-user-id': CURRENT_USER.id,
-        },
+        headers: authHeaders(),
       });
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const json = await res.json();
+      const json = await parseJsonOrThrow<{ data?: Ping[] }>(res);
       return json.data || [];
     } catch (err) {
       console.warn('[API] Could not fetch my pings:', err);
@@ -127,12 +214,9 @@ export const api = {
     try {
       const res = await fetch(`${API_BASE_URL}/api/pings/${pingId}/cancel`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': CURRENT_USER.id,
-        },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
       });
-      const json = await res.json();
+      const json = await parseJsonOrThrow<{ success: boolean }>(res);
       return !!json.success;
     } catch (err) {
       console.warn('[API] Could not cancel ping:', err);
@@ -141,42 +225,31 @@ export const api = {
   },
 
   /**
-   * Send a manual pair request
+   * Send a manual pair request (requires user profile name)
    */
   async sendPairRequest(params: {
     pingId: string;
-    targetUserId: string;
-    targetUserName?: string;
-    platform: Platform;
     message?: string;
-  }): Promise<PairRequest | null> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/pairs/request`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...params,
-          requesterId: CURRENT_USER.id,
-          requesterName: CURRENT_USER.name,
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const json = await res.json();
-      return json.data;
-    } catch (err) {
-      console.warn('[API] Could not send pair request:', err);
-      return null;
-    }
+  }): Promise<PairRequest> {
+    const res = await fetch(`${API_BASE_URL}/api/pairs/request`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(params),
+    });
+    const json = await parseJsonOrThrow<{ data: PairRequest }>(res);
+    return json.data;
   },
 
   /**
    * Fetch user pair requests
    */
   async getPairRequests(): Promise<PairRequest[]> {
+    if (!authToken) return [];
     try {
-      const res = await fetch(`${API_BASE_URL}/api/pairs/user/${CURRENT_USER.id}`);
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const json = await res.json();
+      const res = await fetch(`${API_BASE_URL}/api/pairs/my`, {
+        headers: authHeaders(),
+      });
+      const json = await parseJsonOrThrow<{ data?: PairRequest[] }>(res);
       return json.data || [];
     } catch (err) {
       console.warn('[API] Could not fetch pair requests:', err);
@@ -185,19 +258,16 @@ export const api = {
   },
 
   /**
-   * Accept or decline a pair request
+   * Accept, decline, or complete a pair request
    */
   async respondToPairRequest(requestId: string, status: PairRequestStatus): Promise<boolean> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/pairs/${requestId}/respond`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetUserId: CURRENT_USER.id,
-          status,
-        }),
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ status }),
       });
-      const json = await res.json();
+      const json = await parseJsonOrThrow<{ success: boolean }>(res);
       return !!json.success;
     } catch (err) {
       console.warn('[API] Could not respond to pair request:', err);
@@ -210,9 +280,10 @@ export const api = {
    */
   async getMessages(pairRequestId: string): Promise<ChatMessage[]> {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages`);
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const json = await res.json();
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages`, {
+        headers: authHeaders(),
+      });
+      const json = await parseJsonOrThrow<{ data?: ChatMessage[] }>(res);
       return json.data || [];
     } catch (err) {
       console.warn('[API] Could not fetch messages:', err);
@@ -227,15 +298,10 @@ export const api = {
     try {
       const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          senderId: CURRENT_USER.id,
-          senderName: CURRENT_USER.name,
-          text,
-        }),
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ text }),
       });
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      const json = await res.json();
+      const json = await parseJsonOrThrow<{ data: ChatMessage }>(res);
       return json.data;
     } catch (err) {
       console.warn('[API] Could not send message:', err);
@@ -244,7 +310,7 @@ export const api = {
   },
 
   /**
-   * Automatically pair with the nearest compatible cart on the platform
+   * Automatically pair with the nearest compatible cart (requires user profile name)
    */
   async autoMatch(params: {
     latitude: number;
@@ -252,22 +318,17 @@ export const api = {
     radiusMeters: number;
     platform?: Platform;
   }): Promise<{ matched: boolean; pairRequest?: PairRequest; candidate?: Ping; message: string }> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/pings/auto-match`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': CURRENT_USER.id,
-          'x-user-name': CURRENT_USER.name,
-        },
-        body: JSON.stringify(params),
-      });
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      return await res.json();
-    } catch (err: any) {
-      console.warn('[API] Could not run auto-match:', err);
-      return { matched: false, message: err.message || 'Auto-match connection failed' };
-    }
+    const res = await fetch(`${API_BASE_URL}/api/pings/auto-match`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(params),
+    });
+    return parseJsonOrThrow<{
+      matched: boolean;
+      pairRequest?: PairRequest;
+      candidate?: Ping;
+      message: string;
+    }>(res);
   },
 
   /**
@@ -277,10 +338,10 @@ export const api = {
     try {
       const res = await fetch(`${API_BASE_URL}/api/pings/seed`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ lat, lng }),
       });
-      const json = await res.json();
+      const json = await parseJsonOrThrow<{ data?: Ping[] }>(res, false);
       return json.data || [];
     } catch (err) {
       console.warn('[API] Could not seed pings:', err);

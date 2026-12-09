@@ -23,6 +23,7 @@ const PairRequestSchema = new Schema(
       default: 'pending',
       index: true,
     },
+    isDemo: { type: Boolean, default: false },
     message: { type: String, default: '' },
   },
   {

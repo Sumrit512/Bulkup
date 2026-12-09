@@ -13,8 +13,10 @@ export class PingService {
   /**
    * Find pings within radius (10m - 1000m)
    */
-  static async findNearby(query: QueryNearbyPingsDTO): Promise<Ping[]> {
-    const { latitude, longitude, radiusMeters = 100, platform } = query;
+  static async findNearby(
+    query: QueryNearbyPingsDTO & { excludeUserId?: string }
+  ): Promise<Ping[]> {
+    const { latitude, longitude, radiusMeters = 100, platform, excludeUserId } = query;
     const clampedRadius = Math.min(Math.max(radiusMeters, 10), 1000);
     const now = new Date();
 
@@ -36,6 +38,9 @@ export class PingService {
 
         if (platform) {
           filter.platform = platform;
+        }
+        if (excludeUserId) {
+          filter.userId = { $ne: excludeUserId };
         }
 
         const docs = await PingModel.find(filter).lean();
@@ -59,6 +64,7 @@ export class PingService {
               searchRadiusMeters: doc.searchRadiusMeters,
               matchMode: doc.matchMode,
               status: doc.status,
+              isDemo: Boolean(doc.isDemo),
               expiresAt: doc.expiresAt,
               createdAt: doc.createdAt,
               distanceMeters: dist,
@@ -76,6 +82,7 @@ export class PingService {
         if (p.status !== 'active') return false;
         if (new Date(p.expiresAt) <= now) return false;
         if (platform && p.platform !== platform) return false;
+        if (excludeUserId && p.userId === excludeUserId) return false;
 
         const dist = calculateDistanceMeters(
           latitude,
@@ -101,13 +108,36 @@ export class PingService {
   }
 
   /**
+   * Look up a single ping by ID
+   */
+  static async getById(pingId: string): Promise<Ping | null> {
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pingId)) {
+      try {
+        const doc = await PingModel.findById(pingId).lean();
+        if (doc) {
+          return {
+            ...(doc as any),
+            id: (doc as any)._id.toString(),
+            isDemo: Boolean((doc as any).isDemo),
+          };
+        }
+      } catch (err) {
+        console.error('[PingService] Error fetching ping by ID:', err);
+      }
+    }
+
+    return inMemoryPings.find((p) => p.id === pingId) || null;
+  }
+
+  /**
    * Create a new ping
    */
   static async create(
     userId: string,
     userName: string,
     dto: CreatePingDTO,
-    userAvatar?: string
+    userAvatar?: string,
+    isDemo = false
   ): Promise<Ping> {
     const durationMins = dto.durationMinutes || 45;
     const expiresAt = new Date(Date.now() + durationMins * 60 * 1000);
@@ -129,6 +159,7 @@ export class PingService {
       searchRadiusMeters: clampedRadius,
       matchMode: dto.matchMode || 'manual',
       status: 'active',
+      isDemo,
       expiresAt,
       createdAt: new Date(),
     };
@@ -187,24 +218,33 @@ export class PingService {
   static async autoMatch(params: {
     userId: string;
     userName: string;
+    userAvatar?: string;
     latitude: number;
     longitude: number;
     radiusMeters?: number;
     platform?: Platform;
     cartShortageAmount?: number;
   }): Promise<{ matched: boolean; pairRequest?: PairRequest; candidate?: Ping; message: string }> {
-    const { userId, userName, latitude, longitude, radiusMeters = 500, platform } = params;
+    const { userId, userName, userAvatar, latitude, longitude, radiusMeters = 500, platform } = params;
 
-    // 1. Find nearby active pings
+    // 1. Find nearby active pings (excluding user's own)
     const nearby = await PingService.findNearby({
       latitude,
       longitude,
       radiusMeters,
       platform,
+      excludeUserId: userId,
     });
 
-    // 2. Exclude user's own pings and inactive carts
-    const candidates = nearby.filter((p) => p.userId !== userId && p.status === 'active');
+    // 2. Prioritize auto-matchable or demo carts, keeping closest first within tier
+    const candidates = nearby
+      .filter((p) => p.userId !== userId && p.status === 'active')
+      .sort((a, b) => {
+        const aReady = a.matchMode === 'auto' || a.isDemo ? 0 : 1;
+        const bReady = b.matchMode === 'auto' || b.isDemo ? 0 : 1;
+        if (aReady !== bReady) return aReady - bReady;
+        return (a.distanceMeters || 0) - (b.distanceMeters || 0);
+      });
 
     if (candidates.length === 0) {
       return {
@@ -213,21 +253,35 @@ export class PingService {
       };
     }
 
-    // 3. Select best candidate (closest neighbor within range)
+    // 3. Select best candidate (closest compatible neighbor within range)
     const bestMatch = candidates[0];
+    const shouldInstantAccept = Boolean(bestMatch.isDemo || bestMatch.matchMode === 'auto');
 
-    // 4. Automatically create pair request
+    // 4. Create pair request
     const pair = await PairService.requestPair({
       pingId: bestMatch.id,
       requesterId: userId,
       requesterName: userName,
+      requesterAvatar: userAvatar,
       targetUserId: bestMatch.userId,
       targetUserName: bestMatch.userName,
+      targetUserAvatar: bestMatch.userAvatar,
       platform: bestMatch.platform,
+      isDemo: Boolean(bestMatch.isDemo),
+      skipAutoAcceptSimulation: true,
       message: `⚡ Auto-Matched on ${bestMatch.platform.toUpperCase()}! Combining our carts to get free delivery.`,
     });
 
-    // 5. Instantly mark as accepted
+    if (!shouldInstantAccept) {
+      return {
+        matched: false,
+        pairRequest: pair,
+        candidate: bestMatch,
+        message: `Sent a pair request to ${bestMatch.userName} on ${bestMatch.platform.toUpperCase()}! Waiting for them to accept.`,
+      };
+    }
+
+    // 5. Instantly mark as accepted (target neighbor has Auto-Match enabled or is a demo bot)
     const accepted = await PairService.updateStatus(pair.id, bestMatch.userId, 'accepted');
 
     // 6. Post introductory greeting in the newly opened chat channel
@@ -367,7 +421,9 @@ export class PingService {
           searchRadiusMeters: 500,
           matchMode: 'manual',
           durationMinutes: 60,
-        }
+        },
+        undefined,
+        true
       );
       created.push(ping);
     }

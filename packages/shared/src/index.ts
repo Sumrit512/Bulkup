@@ -61,6 +61,39 @@ export interface GeoPoint {
   coordinates: [number, number]; // [longitude, latitude] GeoJSON standard
 }
 
+export interface UserProfile {
+  id: string;
+  phone: string;
+  name: string;
+  avatar?: string;
+  upiId?: string;
+  building?: string;
+  createdAt?: string | Date;
+  updatedAt?: string | Date;
+}
+
+export interface RequestOtpResponse {
+  success: boolean;
+  phone: string;
+  via: 'whatsapp' | 'dev_fallback';
+  expiresInSeconds: number;
+  devOtp?: string;
+  notice?: string;
+}
+
+export interface VerifyOtpResponse {
+  success: boolean;
+  token: string;
+  user: UserProfile;
+}
+
+export interface UpdateProfileDTO {
+  name?: string;
+  avatar?: string;
+  upiId?: string;
+  building?: string;
+}
+
 export interface Ping {
   id: string;
   userId: string;
@@ -75,6 +108,7 @@ export interface Ping {
   searchRadiusMeters: number; // 10 to 1000m
   matchMode: MatchMode;
   status: PingStatus;
+  isDemo?: boolean;
   expiresAt: string | Date;
   createdAt: string | Date;
   distanceMeters?: number; // calculated relative to query location
@@ -93,6 +127,7 @@ export interface PairRequest {
   targetUserAvatar?: string;
   platform: Platform;
   status: PairRequestStatus;
+  isDemo?: boolean;
   message?: string;
   createdAt: string | Date;
   updatedAt?: string | Date;

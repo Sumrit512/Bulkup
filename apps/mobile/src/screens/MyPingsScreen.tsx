@@ -15,7 +15,7 @@ import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { PingCard } from '../components/PingCard';
 import { ChatIcon, LightningIcon } from '../components/AppIcons';
-import { CURRENT_USER } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 interface MyPingsScreenProps {
   onBack: () => void;
@@ -24,6 +24,7 @@ interface MyPingsScreenProps {
 
 export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat }) => {
   const { colors, isDark } = useTheme();
+  const { user } = useAuth();
   const { myPings, pairRequests, cancelPing, respondPair } = usePings();
 
   const activeMyPings = myPings.filter((p) => p.status === 'active');
@@ -74,7 +75,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
             const meta = PLATFORMS[req.platform] || PLATFORMS.blinkit;
             const isPending = req.status === 'pending';
             const isAccepted = req.status === 'accepted';
-            const isMeRequester = req.requesterId === CURRENT_USER.id;
+            const isMeRequester = req.requesterId === user?.id;
             const partnerName = isMeRequester
               ? req.targetUserName || 'Neighbor'
               : req.requesterName;
@@ -156,7 +157,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                       style={[styles.acceptBtn, { backgroundColor: colors.primaryAccent }]}
                       onPress={async () => {
                         await respondPair(req.id, 'accepted');
-                        onOpenChat(req);
+                        onOpenChat({ ...req, status: 'accepted' });
                       }}
                       activeOpacity={0.8}
                     >
@@ -167,32 +168,38 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                   </View>
                 )}
 
-                {/* If pending sent by me to demo neighbor: instant test accept */}
+                {/* If pending sent by me: instant test button for demo bots, waiting status for real users */}
                 {isPending && isMeRequester && (
-                  <View style={styles.reqActions}>
-                    <TouchableOpacity
-                      style={[
-                        styles.demoAcceptBtn,
-                        {
-                          backgroundColor: colors.primaryAccent,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 6,
-                        },
-                      ]}
-                      onPress={async () => {
-                        await respondPair(req.id, 'accepted');
-                        onOpenChat({ ...req, status: 'accepted' });
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <LightningIcon size={14} color={colors.buttonText} />
-                      <Text style={[styles.demoAcceptText, { color: colors.buttonText }]}>
-                        Accept & Start Chat
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
+                  (req.isDemo || req.targetUserId.startsWith('user_')) ? (
+                    <View style={styles.reqActions}>
+                      <TouchableOpacity
+                        style={[
+                          styles.demoAcceptBtn,
+                          {
+                            backgroundColor: colors.primaryAccent,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 6,
+                          },
+                        ]}
+                        onPress={async () => {
+                          await respondPair(req.id, 'accepted');
+                          onOpenChat({ ...req, status: 'accepted' });
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <LightningIcon size={14} color={colors.buttonText} />
+                        <Text style={[styles.demoAcceptText, { color: colors.buttonText }]}>
+                          Accept & Start Chat
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : (
+                    <Text style={[styles.waitingText, { color: colors.textMuted }]}>
+                      ⏳ Waiting for {partnerName} to accept...
+                    </Text>
+                  )
                 )}
 
                 {/* If accepted, prominent Chat button */}
@@ -326,6 +333,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: SP.xs,
     lineHeight: 18,
+  },
+  waitingText: {
+    ...TYPE.caption,
+    fontWeight: '600',
+    marginTop: SP.md,
   },
   emptyAction: {
     marginTop: SP.lg,

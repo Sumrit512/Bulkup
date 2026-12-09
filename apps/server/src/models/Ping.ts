@@ -42,6 +42,7 @@ const PingSchema = new Schema(
       default: 'active',
       index: true,
     },
+    isDemo: { type: Boolean, default: false },
     expiresAt: { type: Date, required: true },
   },
   {

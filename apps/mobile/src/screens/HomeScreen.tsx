@@ -27,14 +27,16 @@ import { PairRequestModal } from '../components/PairRequestModal';
 import { FreeMapView } from '../components/FreeMapView';
 import { LocationPickerModal } from '../components/LocationPickerModal';
 import { SettingsModal } from '../components/SettingsModal';
+import { ProfileModal } from '../components/ProfileModal';
 import { SettingsIcon, ChatIcon, LightningIcon } from '../components/AppIcons';
-import { CURRENT_USER } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 export const HomeScreen: React.FC<{
   onNavigateToMyPings: () => void;
   onOpenChat?: (pairRequest: PairRequest) => void;
 }> = ({ onNavigateToMyPings, onOpenChat }) => {
   const { colors, isDark } = useTheme();
+  const { user, hasName } = useAuth();
   const { addressName, latitude, longitude, setManualLocation, refreshLocation } = useLocation();
   const {
     pings,
@@ -58,8 +60,26 @@ export const HomeScreen: React.FC<{
   const [createModalVisible, setCreateModalVisible] = useState(false);
   const [locationModalVisible, setLocationModalVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
+  const [profileModalVisible, setProfileModalVisible] = useState(false);
+  const [profileRequireMsg, setProfileRequireMsg] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<'create' | 'autoMatch' | { type: 'pair'; ping: Ping } | null>(null);
   const [selectedPingForPair, setSelectedPingForPair] = useState<Ping | null>(null);
   const [isAutoMatching, setIsAutoMatching] = useState(false);
+
+  const runOrRequireName = (
+    action: 'create' | 'autoMatch' | { type: 'pair'; ping: Ping },
+    exec: () => void
+  ) => {
+    if (!hasName) {
+      setPendingAction(action);
+      setProfileRequireMsg(
+        'Add your name first so neighbors know who is ordering. Photo and UPI details can be added later.'
+      );
+      setProfileModalVisible(true);
+      return;
+    }
+    exec();
+  };
 
   const handleRunAutoMatch = async () => {
     setIsAutoMatching(true);
@@ -178,6 +198,26 @@ export const HomeScreen: React.FC<{
         </View>
       </View>
 
+      {!hasName && (
+        <TouchableOpacity
+          style={[
+            styles.namePromptBanner,
+            { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder },
+          ]}
+          onPress={() => {
+            setPendingAction(null);
+            setProfileRequireMsg(null);
+            setProfileModalVisible(true);
+          }}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.namePromptText, { color: colors.accentText }]} numberOfLines={1}>
+            👋 Add your name to start creating pings &amp; pair requests
+          </Text>
+          <Text style={[styles.namePromptCta, { color: colors.accentText }]}>Add Name ›</Text>
+        </TouchableOpacity>
+      )}
+
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
@@ -282,7 +322,7 @@ export const HomeScreen: React.FC<{
 
             <TouchableOpacity
               style={[styles.autoMatchScanBtn, { backgroundColor: colors.primaryAccent }]}
-              onPress={handleRunAutoMatch}
+              onPress={() => runOrRequireName('autoMatch', handleRunAutoMatch)}
               activeOpacity={0.85}
               disabled={isAutoMatching}
             >
@@ -305,7 +345,7 @@ export const HomeScreen: React.FC<{
           .filter((r) => r.status === 'accepted')
           .slice(0, 1)
           .map((pair) => {
-            const isMe = pair.requesterId === CURRENT_USER.id;
+            const isMe = pair.requesterId === user?.id;
             const partner = isMe ? pair.targetUserName || 'Neighbor' : pair.requesterName;
             const meta = PLATFORMS[pair.platform] || PLATFORMS.blinkit;
 
@@ -360,7 +400,9 @@ export const HomeScreen: React.FC<{
           <RadarScanner
             radiusMeters={radiusMeters}
             pings={pings}
-            onSelectPing={(ping) => setSelectedPingForPair(ping)}
+            onSelectPing={(ping) =>
+              runOrRequireName({ type: 'pair', ping }, () => setSelectedPingForPair(ping))
+            }
           />
         ) : (
           <FreeMapView
@@ -368,7 +410,9 @@ export const HomeScreen: React.FC<{
             longitude={longitude}
             radiusMeters={radiusMeters}
             pings={pings}
-            onSelectPing={(ping) => setSelectedPingForPair(ping)}
+            onSelectPing={(ping) =>
+              runOrRequireName({ type: 'pair', ping }, () => setSelectedPingForPair(ping))
+            }
           />
         )}
 
@@ -415,7 +459,9 @@ export const HomeScreen: React.FC<{
             <PingCard
               key={ping.id}
               ping={ping}
-              onRequestPair={(p) => setSelectedPingForPair(p)}
+              onRequestPair={(p) =>
+                runOrRequireName({ type: 'pair', ping: p }, () => setSelectedPingForPair(p))
+              }
             />
           ))
         )}
@@ -456,7 +502,7 @@ export const HomeScreen: React.FC<{
                   shadowColor: colors.primaryAccent,
                 },
           ]}
-          onPress={() => setCreateModalVisible(true)}
+          onPress={() => runOrRequireName('create', () => setCreateModalVisible(true))}
           activeOpacity={0.85}
         >
           <LightningIcon
@@ -531,6 +577,34 @@ export const HomeScreen: React.FC<{
         visible={settingsModalVisible}
         onClose={() => setSettingsModalVisible(false)}
         onOpenLocationPicker={() => setLocationModalVisible(true)}
+        onOpenProfile={() => {
+          setPendingAction(null);
+          setProfileRequireMsg(null);
+          setProfileModalVisible(true);
+        }}
+      />
+
+      {/* Modal: Complete / Edit Profile */}
+      <ProfileModal
+        visible={profileModalVisible}
+        onClose={() => {
+          setProfileModalVisible(false);
+          setProfileRequireMsg(null);
+          setPendingAction(null);
+        }}
+        requireNameMessage={profileRequireMsg}
+        onSaved={() => {
+          const action = pendingAction;
+          setProfileRequireMsg(null);
+          setPendingAction(null);
+          if (action === 'create') {
+            setCreateModalVisible(true);
+          } else if (action === 'autoMatch') {
+            handleRunAutoMatch();
+          } else if (action && typeof action === 'object' && action.type === 'pair') {
+            setSelectedPingForPair(action.ping);
+          }
+        }}
       />
     </SafeAreaView>
   );
@@ -864,6 +938,27 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 10,
     borderRadius: RADIUS.md,
+  },
+  namePromptBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: SPACING.md,
+    marginTop: SP.sm,
+    paddingHorizontal: SP.md,
+    paddingVertical: SP.sm,
+    borderRadius: R.card,
+    borderWidth: 1,
+    gap: SP.sm,
+  },
+  namePromptText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  namePromptCta: {
+    fontSize: 12,
+    fontWeight: '800',
   },
   autoMatchScanBtnText: {
     fontSize: 13,

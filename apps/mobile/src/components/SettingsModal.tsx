@@ -1,8 +1,9 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { useLocation } from '../context/LocationContext';
+import { useAuth } from '../context/AuthContext';
 import { DARK_COLORS, LIGHT_COLORS } from '../theme/colors';
 import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
 import { Sheet, SheetLabel } from './Sheet';
@@ -13,16 +14,19 @@ interface SettingsModalProps {
   visible: boolean;
   onClose: () => void;
   onOpenLocationPicker: () => void;
+  onOpenProfile: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
   onOpenLocationPicker,
+  onOpenProfile,
 }) => {
   const { themeMode, setThemeMode, colors, isDark } = useTheme();
   const { seedDemo, refreshPings, pings } = usePings();
   const { addressName, refreshLocation } = useLocation();
+  const { user, hasName, signOut } = useAuth();
 
   const handleSeed = async () => {
     await seedDemo();
@@ -98,16 +102,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       visible={visible}
       onClose={onClose}
       title="Settings"
-      subtitle="Theme, test carts and location"
+      subtitle="Account, theme, test carts and location"
       titleIcon={<SettingsIcon size={20} color={isDark ? colors.textPrimary : colors.accentText} />}
     >
-      <SheetLabel first>Appearance</SheetLabel>
+      <SheetLabel first>Account &amp; profile</SheetLabel>
+      <TouchableOpacity
+        style={[styles.actionCard, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}
+        onPress={() => {
+          onClose();
+          onOpenProfile();
+        }}
+        activeOpacity={0.75}
+      >
+        {user?.avatar ? (
+          <Image source={{ uri: user.avatar }} style={styles.profileThumb} />
+        ) : (
+          <View style={[styles.actionIconCircle, { backgroundColor: colors.sageSurface }]}>
+            <Text style={[styles.profileInitials, { color: colors.accentText }]}>
+              {(user?.name?.trim()?.[0] || 'C').toUpperCase()}
+            </Text>
+          </View>
+        )}
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
+            {hasName ? user?.name : 'Add your name (required to ping)'}
+          </Text>
+          <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
+            +{user?.phone || ''}
+            {user?.upiId ? ` • UPI: ${user.upiId}` : ' • Photo & UPI optional'}
+          </Text>
+        </View>
+        <Text style={[styles.actionArrow, { color: colors.accentText }]}>Edit ➤</Text>
+      </TouchableOpacity>
+
+      <SheetLabel>Appearance</SheetLabel>
       <View style={styles.themeRow}>
         {renderThemeCard('dark')}
         {renderThemeCard('light')}
       </View>
 
-      <SheetLabel>Testing & demo controls</SheetLabel>
+      <SheetLabel>Testing &amp; demo controls</SheetLabel>
       {renderAction(
         <LightningIcon size={18} color={isDark ? colors.textPrimary : colors.accentText} />,
         'Seed 6 test carts nearby',
@@ -144,6 +178,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {'\n'}Backend: {API_BASE_URL}
         </Text>
       </View>
+
+      <TouchableOpacity
+        style={[
+          styles.signOutBtn,
+          { borderColor: colors.surfaceBorder, backgroundColor: colors.surfaceLight },
+        ]}
+        onPress={async () => {
+          onClose();
+          await signOut();
+        }}
+        activeOpacity={0.75}
+      >
+        <Text style={[styles.signOutText, { color: colors.status.declined }]}>
+          Sign Out (+{user?.phone || ''})
+        </Text>
+      </TouchableOpacity>
     </Sheet>
   );
 };
@@ -214,4 +264,25 @@ const styles = StyleSheet.create({
   },
   infoTitle: { ...TYPE.body, fontWeight: '700' },
   infoDesc: { ...TYPE.caption, marginTop: SP.xs, lineHeight: 18 },
+  profileThumb: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+  },
+  profileInitials: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  signOutBtn: {
+    minHeight: MIN_TOUCH,
+    marginTop: SP.md,
+    borderRadius: R.card,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  signOutText: {
+    ...TYPE.body,
+    fontWeight: '700',
+  },
 });

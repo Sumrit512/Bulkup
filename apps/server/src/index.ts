@@ -2,8 +2,12 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { connectDB, disconnectDB, isMongoConnected } from './config/db';
+import authRoutes from './routes/authRoutes';
+import userRoutes from './routes/userRoutes';
+import whatsappRoutes from './routes/whatsappRoutes';
 import pingRoutes from './routes/pingRoutes';
 import pairRoutes from './routes/pairRoutes';
+import { WhatsAppService } from './services/whatsappService';
 import { APP_CONFIG } from '@bulkup/shared';
 
 dotenv.config();
@@ -12,7 +16,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 5000;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 // Request logger for clean visibility
 app.use((req, res, next) => {
@@ -35,17 +39,26 @@ app.get('/', (_req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
+  const wa = WhatsAppService.getStatus();
   res.json({
     status: 'ok',
     app: APP_CONFIG.appName,
     environment: process.env.NODE_ENV || 'development',
     mongoConfigured: Boolean(process.env.MONGODB_URI?.trim()),
     database: isMongoConnected() ? 'MongoDB Connected (2dsphere active)' : 'In-Memory Geospatial Fallback',
+    whatsapp: {
+      status: wa.status,
+      connected: wa.connected,
+      connectedPhone: wa.connectedPhone,
+    },
     timestamp: new Date().toISOString(),
   });
 });
 
 // Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/pings', pingRoutes);
 app.use('/api/pairs', pairRoutes);
 
@@ -55,11 +68,18 @@ async function start() {
   const server = app.listen(PORT, () => {
     console.log(`\n🚀 [${APP_CONFIG.appName} Backend] running on http://localhost:${PORT}`);
     console.log(`📍 Geospatial endpoints ready: /api/pings/nearby`);
-    console.log(`🤝 Pair matching endpoints ready: /api/pairs/request\n`);
+    console.log(`🤝 Pair matching endpoints ready: /api/pairs/request`);
+    console.log(`💬 WhatsApp QR Link portal: http://localhost:${PORT}/api/whatsapp/qr\n`);
+  });
+
+  // Initialize WhatsApp Web QR client in the background so server startup stays non-blocking
+  WhatsAppService.init().catch((err) => {
+    console.warn('[WhatsApp] Background init error:', err?.message || err);
   });
 
   const shutdown = async (signal: string) => {
     console.log(`\n[${signal}] Shutting down gracefully...`);
+    await WhatsAppService.stop();
     server.close(async () => {
       await disconnectDB();
       process.exit(0);

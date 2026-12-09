@@ -1,7 +1,9 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { Alert } from 'react-native';
 import { Ping, Platform, MatchMode, PairRequest, CreatePingDTO, PairRequestStatus } from '@bulkup/shared';
 import { api } from '../services/api';
 import { useLocation } from './LocationContext';
+import { useAuth } from './AuthContext';
 
 interface PingsContextType {
   pings: Ping[];
@@ -28,6 +30,7 @@ const PingsContext = createContext<PingsContextType>({} as PingsContextType);
 
 export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { latitude, longitude } = useLocation();
+  const { user, isAuthenticated } = useAuth();
 
   const [pings, setPings] = useState<Ping[]>([]);
   const [myPings, setMyPings] = useState<Ping[]>([]);
@@ -39,7 +42,7 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
   const fetchPings = useCallback(async () => {
-    if (!latitude || !longitude) return;
+    if (!latitude || !longitude || !isAuthenticated) return;
     try {
       const data = await api.getNearbyPings(
         latitude,
@@ -51,9 +54,14 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       console.warn('Failed to load pings:', err);
     }
-  }, [latitude, longitude, radiusMeters, selectedPlatform]);
+  }, [latitude, longitude, radiusMeters, selectedPlatform, isAuthenticated]);
 
   const fetchMyData = useCallback(async () => {
+    if (!isAuthenticated) {
+      setMyPings([]);
+      setPairRequests([]);
+      return;
+    }
     try {
       const [mine, reqs] = await Promise.all([api.getMyPings(), api.getPairRequests()]);
       setMyPings(mine);
@@ -61,7 +69,7 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       console.warn('Failed to load user data:', err);
     }
-  }, []);
+  }, [isAuthenticated, user?.id]);
 
   const refreshPings = async () => {
     setIsRefreshing(true);
@@ -70,9 +78,13 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   useEffect(() => {
+    if (!isAuthenticated) {
+      setPings([]);
+      return;
+    }
     setIsLoading(true);
     fetchPings().finally(() => setIsLoading(false));
-  }, [fetchPings]);
+  }, [fetchPings, isAuthenticated]);
 
   useEffect(() => {
     fetchMyData();
@@ -81,18 +93,20 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const handleCreatePing = async (
     dto: Omit<CreatePingDTO, 'latitude' | 'longitude' | 'searchRadiusMeters'>
   ): Promise<boolean> => {
-    const res = await api.createPing({
-      ...dto,
-      latitude,
-      longitude,
-      searchRadiusMeters: radiusMeters,
-      matchMode,
-    });
-    if (res) {
+    try {
+      await api.createPing({
+        ...dto,
+        latitude,
+        longitude,
+        searchRadiusMeters: radiusMeters,
+        matchMode,
+      });
       await refreshPings();
       return true;
+    } catch (err: any) {
+      Alert.alert('Cannot Create Ping', err?.message || 'Could not broadcast order ping.');
+      return false;
     }
-    return false;
   };
 
   const handleCancelPing = async (pingId: string): Promise<boolean> => {
@@ -104,18 +118,17 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const handleRequestPair = async (ping: Ping, message?: string): Promise<boolean> => {
-    const res = await api.sendPairRequest({
-      pingId: ping.id,
-      targetUserId: ping.userId,
-      targetUserName: ping.userName,
-      platform: ping.platform,
-      message,
-    });
-    if (res) {
+    try {
+      await api.sendPairRequest({
+        pingId: ping.id,
+        message,
+      });
       await fetchMyData();
       return true;
+    } catch (err: any) {
+      Alert.alert('Cannot Send Request', err?.message || 'Could not send pair request.');
+      return false;
     }
-    return false;
   };
 
   const handleRespondPair = async (requestId: string, status: PairRequestStatus): Promise<boolean> => {
