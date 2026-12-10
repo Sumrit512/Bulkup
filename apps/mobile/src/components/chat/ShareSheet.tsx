@@ -1,25 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Animated,
-  KeyboardAvoidingView,
-  Modal,
-  PanResponder,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useLocation } from '../../context/LocationContext';
-import { MIN_TOUCH, SCRIM, SP } from '../../theme/spacing';
+import { MIN_TOUCH, SP } from '../../theme/spacing';
 import { PrimaryButton, SheetInput, SheetLabel } from '../Sheet';
 import type { SendInput } from '../../hooks/useChat';
 import { CHAT_LIMITS } from '@bulkup/shared';
 import { formatINR } from './utils';
+import { SheetModal } from './SheetModal';
 
 type Step = 'grid' | 'items' | 'location' | 'upi';
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -58,9 +47,6 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
   const [amount, setAmount] = useState('');
   const [upiId, setUpiId] = useState(myUpiId || '');
 
-  const translateY = useRef(new Animated.Value(0)).current;
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
 
   useEffect(() => {
     if (visible) {
@@ -69,23 +55,8 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
       setLabel('');
       setAmount('');
       setUpiId(myUpiId || '');
-      translateY.setValue(0);
     }
-  }, [visible, myUpiId, translateY]);
-
-  const pan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderMove: (_e, g) => translateY.setValue(Math.max(0, g.dy)),
-        onPanResponderRelease: (_e, g) => {
-          if (g.dy > 90 || g.vy > 0.9) closeRef.current();
-          else Animated.spring(translateY, { toValue: 0, useNativeDriver: true }).start();
-        },
-      }),
-    [translateY]
-  );
+  }, [visible, myUpiId]);
 
   const parsed = rows
     .map((r) => ({ name: r.name.trim(), qty: parseInt(r.qty, 10), price: parseFloat(r.price) }))
@@ -113,22 +84,7 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
   const title = step === 'grid' ? 'Share' : step === 'items' ? 'Add items' : step === 'location' ? 'Drop location' : 'Share UPI';
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={styles.scrim} onPress={onClose} />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.kav}
-        pointerEvents="box-none"
-      >
-        <Animated.View
-          style={[
-            styles.sheet,
-            { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, transform: [{ translateY }] },
-          ]}
-        >
-          <View {...pan.panHandlers} style={styles.handleArea}>
-            <View style={[styles.handle, { backgroundColor: colors.surfaceBorder }]} />
-          </View>
+    <SheetModal visible={visible} onClose={onClose}>
           <View style={styles.titleRow}>
             {step !== 'grid' ? (
               <TouchableOpacity onPress={() => setStep('grid')} style={styles.back} accessibilityLabel="Back to share options">
@@ -249,26 +205,11 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
               />
             </ScrollView>
           )}
-        </Animated.View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </SheetModal>
   );
 };
 
 const styles = StyleSheet.create({
-  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: SCRIM },
-  kav: { flex: 1, justifyContent: 'flex-end' },
-  sheet: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    paddingHorizontal: SP.lg,
-    paddingBottom: SP.xl,
-    maxHeight: '85%',
-  },
-  handleArea: { alignItems: 'center', height: 28, justifyContent: 'center' },
-  handle: { width: 40, height: 4, borderRadius: 2 },
   titleRow: { flexDirection: 'row', alignItems: 'center', minHeight: MIN_TOUCH },
   back: { width: MIN_TOUCH, height: MIN_TOUCH, marginLeft: -SP.sm, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 18, fontWeight: '700' },
