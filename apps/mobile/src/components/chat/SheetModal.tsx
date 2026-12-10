@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Dimensions, Easing, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Animated, Easing, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { SCRIM } from '../../theme/spacing';
 
@@ -17,7 +16,7 @@ interface Props {
  */
 export const SheetModal: React.FC<Props> = ({ visible, onClose, children }) => {
   const { colors } = useTheme();
-  const screenH = Dimensions.get('window').height;
+  const { width: screenW, height: screenH } = useWindowDimensions();
   const [mounted, setMounted] = useState(visible);
   const progress = useRef(new Animated.Value(0)).current; // 0 hidden, 1 shown
   const drag = useRef(new Animated.Value(0)).current;
@@ -58,13 +57,17 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, children }) => {
 
   return (
     <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-      <GestureHandlerRootView style={styles.root}>
+      <View
+        style={{ width: screenW, height: screenH }}
+        onLayout={(e) => { if (__DEV__) console.log('[SheetModal] root layout', e.nativeEvent.layout); }}
+      >
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: SCRIM, opacity: progress }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         </Animated.View>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav} pointerEvents="box-none">
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.kav, { width: screenW, height: screenH }]} pointerEvents="box-none">
           <Animated.View
-            style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, transform: [{ translateY }] }]}
+            style={[styles.sheet, { width: screenW, maxHeight: Math.round(screenH * 0.85), backgroundColor: colors.surface, borderColor: colors.surfaceBorder, transform: [{ translateY }] }]}
+            onLayout={(e) => { if (__DEV__) console.log('[SheetModal] sheet layout', e.nativeEvent.layout); }}
           >
             <View {...pan.panHandlers} style={styles.handleArea}>
               <View style={[styles.handle, { backgroundColor: colors.surfaceBorder }]} />
@@ -72,14 +75,13 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, children }) => {
             {children}
           </Animated.View>
         </KeyboardAvoidingView>
-      </GestureHandlerRootView>
+      </View>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  kav: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },
+  kav: { position: 'absolute', left: 0, top: 0, justifyContent: 'flex-end' },
   sheet: {
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
@@ -87,7 +89,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
     paddingHorizontal: 16,
     paddingBottom: 24,
-    maxHeight: '85%',
   },
   handleArea: { alignItems: 'center', height: 28, justifyContent: 'center' },
   handle: { width: 40, height: 4, borderRadius: 2 },
