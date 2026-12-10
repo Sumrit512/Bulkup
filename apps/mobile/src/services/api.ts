@@ -6,6 +6,8 @@ import {
   MessagePayload,
   MessageType,
   PairSummary,
+  NeighbourProfile,
+  UserStats,
   PairCartState,
   CartItem,
   ReportReason,
@@ -401,6 +403,26 @@ export const api = {
       return null;
     } catch (err: any) {
       return err?.message || 'Could not send rating';
+    }
+  },
+
+  async getNeighbourProfile(userId: string): Promise<NeighbourProfile | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/users/${userId}/profile`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: NeighbourProfile }>(res);
+      return json.data;
+    } catch {
+      return null;
+    }
+  },
+
+  async getMyStats(): Promise<UserStats | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/users/me/stats`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: UserStats }>(res);
+      return json.data;
+    } catch {
+      return null;
     }
   },
 

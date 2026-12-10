@@ -29,6 +29,7 @@ import { CartSheet } from '../components/chat/CartSheet';
 import { QuickActions, QuickChip } from '../components/chat/QuickActions';
 import { ChatActionsProvider } from '../components/chat/ChatActionsContext';
 import { DoneSheet } from '../components/chat/DoneSheet';
+import { ProfileSheet } from '../components/chat/ProfileSheet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
 import { Toast } from '../components/chat/Toast';
@@ -65,6 +66,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [doneOpen, setDoneOpen] = useState(false);
   const [shareStep, setShareStep] = useState<'grid' | 'location' | 'upi'>('grid');
   const { height: windowHeight } = useWindowDimensions();
   const [toast, setToast] = useState<string | null>(null);
@@ -119,7 +122,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     setShareOpen(true);
   };
 
-  const anySheetOpen = shareOpen || moreOpen || cartOpen || Boolean(menuMsg);
+  const anySheetOpen = shareOpen || moreOpen || cartOpen || profileOpen || doneOpen || Boolean(menuMsg);
   const poolClosed = false; // set by the pool timer / cancel state
   const quickReplies = useMemo(
     () => getQuickReplies(stage, chat.messages.filter((m) => !m.deletedAt && m.type === 'text').map((m) => m.text || '')),
@@ -142,7 +145,6 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const markDelivered = () => sendAndScroll({ type: 'status', payload: { stage: 'delivered', text: 'Delivered' } });
 
   // "Order done" sheet: once per user per pool, and reopenable from the Rate button until rated.
-  const [doneOpen, setDoneOpen] = useState(false);
   const canRate = stage === 'delivered' && chat.summary != null && !chat.summary.ratedByMe;
   const doneKey = `@cartpool_done_${pairRequest.id}_${myId}`;
   useEffect(() => {
@@ -250,6 +252,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         lastSeenAt={chat.partnerLastSeenAt}
         onBack={onBack}
         onMore={() => setMoreOpen(true)}
+        onProfile={() => setProfileOpen(true)}
       />
       <KeyboardAvoidingView style={styles.flex} behavior={RNPlatform.OS === 'ios' ? 'padding' : undefined}>
         <PoolProgress
@@ -350,6 +353,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         partnerName={partnerName}
         onSave={chat.saveCart}
         onSaved={setToast}
+      />
+      <ProfileSheet
+        visible={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        userId={partnerId}
+        name={partnerName}
+        platform={pairRequest.platform}
       />
       <DoneSheet
         visible={doneOpen}

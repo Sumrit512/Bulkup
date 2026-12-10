@@ -17,9 +17,11 @@ interface Props {
   lastSeenAt?: string | Date | null;
   onBack: () => void;
   onMore: () => void;
+  /** Tapping the avatar or name opens the neighbour profile. */
+  onProfile?: () => void;
 }
 
-export const ChatHeader: React.FC<Props> = ({ name, platform, online, typing, lastSeenAt, onBack, onMore }) => {
+export const ChatHeader: React.FC<Props> = ({ name, platform, online, typing, lastSeenAt, onBack, onMore, onProfile }) => {
   const { colors } = useTheme();
   const brand = colors[platform];
 
@@ -39,6 +41,7 @@ export const ChatHeader: React.FC<Props> = ({ name, platform, online, typing, la
         <Ionicons name="chevron-back" size={26} color={colors.textPrimary} />
       </TouchableOpacity>
 
+      <TouchableOpacity activeOpacity={0.7} onPress={onProfile} disabled={!onProfile} style={styles.profileTap} accessibilityRole="button" accessibilityLabel={`View ${name}'s profile`}>
       <View style={styles.avatarWrap}>
         <View style={[styles.avatar, { backgroundColor: brand.primary }]}>
           <Text style={[styles.avatarText, { color: brand.textColor }]}>{(name || '?')[0].toUpperCase()}</Text>
@@ -56,6 +59,7 @@ export const ChatHeader: React.FC<Props> = ({ name, platform, online, typing, la
           </Text>
         )}
       </View>
+      </TouchableOpacity>
 
       <TouchableOpacity onPress={onMore} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="More options">
         <Ionicons name="ellipsis-vertical" size={22} color={colors.textPrimary} />
@@ -74,6 +78,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: { width: MIN_TOUCH, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
+  profileTap: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: MIN_TOUCH },
   avatarWrap: { marginRight: SP.md },
   avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 16, fontWeight: '700' },

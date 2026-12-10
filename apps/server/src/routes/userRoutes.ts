@@ -3,6 +3,7 @@ import { AuthenticatedRequest, requireAuth } from '../middleware/auth';
 import { AuthHttpError, AuthService } from '../services/authService';
 import { ModerationService } from '../services/moderationService';
 import { isExpoPushToken } from '../services/pushService';
+import { ProfileService } from '../services/profileService';
 
 const router = Router();
 
@@ -12,6 +13,26 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) 
     success: true,
     user: req.user,
   });
+});
+
+// GET /api/users/me/stats — savings and rating from delivered pools
+router.get('/me/stats', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json({ success: true, data: await ProfileService.myStats(req.user!.id) });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/users/:id/profile — only for people who share a chat with the caller
+router.get('/:id/profile', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await ProfileService.neighbour(req.user!.id, req.params.id as string);
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true, data: r.profile });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 // PATCH /api/users/me

@@ -12,6 +12,7 @@ import { SocketService } from '../src/services/socketService';
 import { AuthService } from '../src/services/authService';
 import { PairService } from '../src/services/pairService';
 import { ChatService, chatMemory } from '../src/services/chatService';
+import { ProfileService } from '../src/services/profileService';
 import { RatingService } from '../src/services/ratingService';
 import { CartService } from '../src/services/cartService';
 import { ModerationService } from '../src/services/moderationService';
@@ -437,6 +438,24 @@ async function setupMongo(): Promise<boolean> {
     check('rating: summary shows ratedByMe', (await ChatService.summary(pr.id, X.id))?.ratedByMe === true);
     const rec = await RatingService.recent(Y.id);
     check('rating: comment shows rater first name only', rec.length === 1 && rec[0].raterFirstName === 'Xan80' && rec[0].comment === 'Very punctual', rec);
+
+    // neighbour profile (access control + no private fields)
+    const prof = await ProfileService.neighbour(X.id, Y.id);
+    check('profile: partner can view', prof.ok && prof.profile.ratingCount === 1 && prof.profile.ratingAvg === 5 && prof.profile.pairsCompleted === 1 && prof.profile.phoneVerified === true, prof);
+    check('profile: recent comment with first name only', prof.ok && prof.profile.recentRatings[0]?.raterFirstName === 'Xan80');
+    const blob = JSON.stringify(prof);
+    check('profile: no phone, push tokens, block list or email', !blob.includes(Y.phone || 'NOPHONE') && !/pushTokens|blockedUserIds|"phone"|email/i.test(blob), blob);
+    const own = await ProfileService.neighbour(C.id, Y.id);
+    check('profile: stranger rejected (403)', !own.ok && own.code === 403, own);
+    await AuthService.setBlocked(Y.id, X.id, true);
+    check('profile: hidden from someone who blocked you', !(await ProfileService.neighbour(X.id, Y.id)).ok);
+    await AuthService.setBlocked(Y.id, X.id, false);
+
+    // my stats
+    const st = await ProfileService.myStats(X.id);
+    check('stats: savings + pairs + rating from delivered pools', st.totalSaved === 41 && st.savedThisMonth === 41 && st.pairsCompleted === 1 && st.ratingCount === 1 && st.ratingAvg === 4, st);
+    const none = await ProfileService.myStats(C.id);
+    check('stats: empty for someone with no delivered pool', none.totalSaved === 0 && none.pairsCompleted === 0 && none.ratingCount === 0, none);
   }
 
   // ---------- shared cart ----------
