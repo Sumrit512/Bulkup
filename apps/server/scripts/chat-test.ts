@@ -7,7 +7,7 @@ import http from 'http';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { io as connect, Socket } from 'socket.io-client';
-import { SOCKET_EVENTS as EV } from '@bulkup/shared';
+import { SOCKET_EVENTS as EV, getQuickReplies } from '@bulkup/shared';
 import { SocketService } from '../src/services/socketService';
 import { AuthService } from '../src/services/authService';
 import { PairService } from '../src/services/pairService';
@@ -348,6 +348,17 @@ async function setupMongo(): Promise<boolean> {
     check('summary stage + split', sum?.stage === 'ordered' && sum.split.total === expected + 12 && sum.perUser.length === 2, sum);
     check('summary reports mute/block state', sum?.muted === false && sum?.blockedByMe === false);
     check('non-member gets no summary', (await ChatService.summary(pr.id, C.id)) === null);
+  }
+
+  // ---------- quick replies (pure) ----------
+  {
+    check('qr: paired stage', JSON.stringify(getQuickReplies('paired', [])) === JSON.stringify(['Hi', 'Want to combine carts?', 'What are you ordering?']));
+    check('qr: items stage', getQuickReplies('items', [])[0] === 'Which gate?' && getQuickReplies('items', []).length === 3);
+    check('qr: ordered stage', JSON.stringify(getQuickReplies('ordered', [])) === JSON.stringify(['Where are you?', 'Reached', 'Thanks!']));
+    check('qr: delivered stage has 2', JSON.stringify(getQuickReplies('delivered', [])) === JSON.stringify(['Thanks!', 'See you next time']));
+    check('qr: used replies hidden (case-insensitive)', JSON.stringify(getQuickReplies('ordered', ['hello', 'reached', 'x'])) === JSON.stringify(['Where are you?', 'Thanks!']));
+    check('qr: only the last 5 messages count', getQuickReplies('ordered', ['Reached', 'a', 'b', 'c', 'd', 'e']).includes('Reached'));
+    check('qr: never more than 3', getQuickReplies('paired', ['Hi']).length <= 3);
   }
 
   // ---------- shared cart ----------

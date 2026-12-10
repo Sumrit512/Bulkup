@@ -11,9 +11,10 @@ import {
   TouchableOpacity,
   View,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { ItemsPayload, PLATFORMS, PairRequest, derivePoolStage } from '@bulkup/shared';
+import { ItemsPayload, PLATFORMS, PairRequest, derivePoolStage, getQuickReplies } from '@bulkup/shared';
 import { MIN_TOUCH, R, SP } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -25,6 +26,7 @@ import { MessageList, MessageListHandle } from '../components/chat/MessageList';
 import { Composer } from '../components/chat/Composer';
 import { ShareSheet } from '../components/chat/ShareSheet';
 import { CartSheet } from '../components/chat/CartSheet';
+import { QuickActions, QuickChip } from '../components/chat/QuickActions';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
 import { Toast } from '../components/chat/Toast';
 import { ChatMoreSheet } from '../components/chat/ChatMoreSheet';
@@ -60,6 +62,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [shareStep, setShareStep] = useState<'grid' | 'location' | 'upi'>('grid');
+  const { height: windowHeight } = useWindowDimensions();
   const [toast, setToast] = useState<string | null>(null);
 
   // Keep the Home unread badge cleared while this chat is open.
@@ -106,6 +110,32 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     },
     [chat, replyTo]
   );
+
+  const openShare = (step: 'grid' | 'location' | 'upi' = 'grid') => {
+    setShareStep(step);
+    setShareOpen(true);
+  };
+
+  const anySheetOpen = shareOpen || moreOpen || cartOpen || Boolean(menuMsg);
+  const poolClosed = false; // set by the pool timer / cancel state
+  const quickReplies = useMemo(
+    () => getQuickReplies(stage, chat.messages.filter((m) => !m.deletedAt && m.type === 'text').map((m) => m.text || '')),
+    [stage, chat.messages]
+  );
+  const quickActions: QuickChip[] = [
+    { id: 'items', label: 'Add items', icon: 'cart-outline' },
+    { id: 'location', label: 'Drop location', icon: 'location-outline' },
+    { id: 'upi', label: 'Share UPI', icon: 'card-outline' },
+    ...(stage === 'paired' || stage === 'items' ? [{ id: 'ordered', label: 'Order placed', icon: 'bag-check-outline' } as QuickChip] : []),
+  ];
+  const onQuickAction = (id: string) => {
+    if (id === 'items') setCartOpen(true);
+    else if (id === 'location') openShare('location');
+    else if (id === 'upi') openShare('upi');
+    else if (id === 'ordered') sendAndScroll({ type: 'status', payload: { stage: 'ordered', text: 'Order placed' } });
+  };
+  const showQuick =
+    text.trim().length === 0 && !anySheetOpen && !emojiOpen && !poolClosed && !(keyboardOpen && windowHeight < 600);
 
   const handleSend = () => {
     const t = text.trim();
@@ -207,7 +237,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
                 Share your items, drop-off spot or a payment request.
               </Text>
               <TouchableOpacity
-                onPress={() => setShareOpen(true)}
+                onPress={() => openShare('grid')}
                 style={[styles.emptyBtn, { backgroundColor: colors.primaryAccent }]}
                 accessibilityRole="button"
               >
@@ -231,6 +261,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           )}
         </View>
 
+        {showQuick && !blocked && (
+          <QuickActions
+            replies={quickReplies}
+            actions={quickActions}
+            onReply={(r) => sendAndScroll({ type: 'text', text: r })}
+            onAction={onQuickAction}
+          />
+        )}
+
         {blocked ? (
           <BlockedBanner name={partnerName} onUnblock={toggleBlock} />
         ) : (
@@ -238,7 +277,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           value={text}
           onChangeText={handleChangeText}
           onSend={handleSend}
-          onPlus={() => setShareOpen(true)}
+          onPlus={() => openShare('grid')}
           onBlur={chat.stopTyping}
           emojiOpen={emojiOpen}
           onEmojiOpenChange={setEmojiOpen}
@@ -276,6 +315,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onClose={() => setShareOpen(false)}
         onSend={sendAndScroll}
         onOpenCart={() => setCartOpen(true)}
+        initialStep={shareStep}
         myName={user?.name || 'You'}
         myUpiId={user?.upiId}
       />

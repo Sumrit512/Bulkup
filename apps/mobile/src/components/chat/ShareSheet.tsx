@@ -18,6 +18,8 @@ interface Props {
   onSend: (input: SendInput) => void;
   /** Opens the shared cart editor (the only place items are managed). */
   onOpenCart: () => void;
+  /** Which step to open on (used by the action chips). */
+  initialStep?: 'grid' | 'location' | 'upi';
   myName: string;
   myUpiId?: string;
 }
@@ -31,7 +33,7 @@ const TILES: Array<{ id: string; icon: IconName; label: string; disabled?: boole
   { id: 'photo', icon: 'image-outline', label: 'Photo, soon', disabled: true },
 ];
 
-export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, onOpenCart, myName, myUpiId }) => {
+export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, onOpenCart, initialStep, myName, myUpiId }) => {
   const { colors } = useTheme();
   const loc = useLocation();
   const [step, setStep] = useState<Step>('grid');
@@ -42,8 +44,8 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, onOpenCa
 
   useEffect(() => {
     if (visible) {
-      setStep('grid');
-      setLabel('');
+      setStep(initialStep && initialStep !== 'grid' ? initialStep : 'grid');
+      setLabel(initialStep === 'location' ? loc.addressName || '' : '');
       setAmount('');
       setUpiId(myUpiId || '');
     }

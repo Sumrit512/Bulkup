@@ -486,3 +486,21 @@ export function calculateSplitFromCart(
   });
   return calculateSplit(pseudo, userIds, names);
 }
+
+// ---------- quick replies ----------
+
+const QUICK_REPLIES_BY_STAGE: Record<PoolStage, string[]> = {
+  paired: ['Hi', 'Want to combine carts?', 'What are you ordering?'],
+  items: ['Which gate?', "I'll pay via UPI", 'Share your drop-off point'],
+  ordered: ['Where are you?', 'Reached', 'Thanks!'],
+  delivered: ['Thanks!', 'See you next time'],
+};
+
+/**
+ * Suggested replies for the current pool stage. Replies that already appear in the last 5 messages
+ * are hidden. Returns at most 3.
+ */
+export function getQuickReplies(stage: PoolStage, recentTexts: string[]): string[] {
+  const used = new Set(recentTexts.slice(-5).map((t) => (t || '').trim().toLowerCase()));
+  return (QUICK_REPLIES_BY_STAGE[stage] || []).filter((r) => !used.has(r.toLowerCase())).slice(0, 3);
+}
