@@ -6,6 +6,8 @@ import {
   MessagePayload,
   MessageType,
   PairSummary,
+  PairCartState,
+  CartItem,
   ReportReason,
   CreatePingDTO,
   MatchMode,
@@ -370,6 +372,32 @@ export const api = {
       return true;
     } catch {
       return false;
+    }
+  },
+
+  async getCart(pairRequestId: string): Promise<PairCartState | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/cart`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: PairCartState }>(res);
+      return json.data;
+    } catch (err) {
+      console.warn('[API] Could not fetch cart:', err);
+      return null;
+    }
+  },
+
+  /** Replace the caller's own items. Returns the new cart, or an error message. */
+  async putCart(pairRequestId: string, items: CartItem[]): Promise<{ cart?: PairCartState; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/cart`, {
+        method: 'PUT',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ items }),
+      });
+      const json = await parseJsonOrThrow<{ data: PairCartState }>(res);
+      return { cart: json.data };
+    } catch (err: any) {
+      return { error: err?.message || 'Could not save items' };
     }
   },
 

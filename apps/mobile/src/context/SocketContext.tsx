@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import {
+  CartUpdateEvent,
   ChatMessage,
   MessageDeleteEvent,
   MessageSendAck,
@@ -38,6 +39,7 @@ interface SocketContextType {
   onStatus: (cb: Listener<MessageStatusEvent>) => () => void;
   onDelete: (cb: Listener<MessageDeleteEvent>) => () => void;
   onTyping: (cb: Listener<TypingSignal>) => () => void;
+  onCart: (cb: Listener<CartUpdateEvent>) => () => void;
 }
 
 const noop = () => () => {};
@@ -54,6 +56,7 @@ const SocketContext = createContext<SocketContextType>({
   onStatus: noop,
   onDelete: noop,
   onTyping: noop,
+  onCart: noop,
 });
 
 const ACK_TIMEOUT_MS = 8000;
@@ -72,6 +75,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const statusL = useRef(new Set<Listener<MessageStatusEvent>>()).current;
   const deleteL = useRef(new Set<Listener<MessageDeleteEvent>>()).current;
   const typingL = useRef(new Set<Listener<TypingSignal>>()).current;
+  const cartL = useRef(new Set<Listener<CartUpdateEvent>>()).current;
 
   useEffect(() => {
     if (!token) {
@@ -94,6 +98,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       typingL.forEach((cb) => cb({ ...e, typing: true }));
     const onStop = (e: { pairId: string; userId?: string }) =>
       typingL.forEach((cb) => cb({ ...e, typing: false }));
+    const onCartEv = (e: CartUpdateEvent) => cartL.forEach((cb) => cb(e));
     const onPresence = (e: PresenceUpdate) =>
       setPresence((p) => ({ ...p, [e.userId]: { online: e.online, lastSeenAt: e.lastSeenAt } }));
 
@@ -105,6 +110,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     socket.on(EV.typingStart, onStart);
     socket.on(EV.typingStop, onStop);
     socket.on(EV.presenceUpdate, onPresence);
+    socket.on(EV.cartUpdate, onCartEv);
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
@@ -114,8 +120,9 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       socket.off(EV.typingStart, onStart);
       socket.off(EV.typingStop, onStop);
       socket.off(EV.presenceUpdate, onPresence);
+      socket.off(EV.cartUpdate, onCartEv);
     };
-  }, [token, messageL, statusL, deleteL, typingL]);
+  }, [token, messageL, statusL, deleteL, typingL, cartL]);
 
   // Pause in background (partner sees us go offline), reconnect on foreground.
   useEffect(() => {
@@ -203,8 +210,9 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       onStatus: sub(statusL),
       onDelete: sub(deleteL),
       onTyping: sub(typingL),
+      onCart: sub(cartL),
     }),
-    [connected, connectCount, presence, send, emitTyping, markRead, deleteMessage, fetchPresence, sub, messageL, statusL, deleteL, typingL]
+    [connected, connectCount, presence, send, emitTyping, markRead, deleteMessage, fetchPresence, sub, messageL, statusL, deleteL, typingL, cartL]
   );
 
   return <SocketContext.Provider value={value}>{children}</SocketContext.Provider>;

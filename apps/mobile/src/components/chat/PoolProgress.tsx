@@ -1,5 +1,6 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { PLATFORMS, Platform as PlatformId, PoolStage } from '@bulkup/shared';
 import { useTheme } from '../../context/ThemeContext';
 import { R, SP, cardStyle } from '../../theme/spacing';
@@ -16,6 +17,10 @@ interface Props {
   platform: PlatformId;
   stage: PoolStage;
   cartTotal: number;
+  itemCount?: number;
+  locked?: boolean;
+  /** Tapping the strip opens the shared cart. */
+  onPress?: () => void;
   /** One-row version shown while the keyboard is open: only the thin progress line. */
   compact?: boolean;
 }
@@ -54,7 +59,7 @@ export const StageLine: React.FC<{ stage: PoolStage; height?: number; labels?: b
   );
 };
 
-export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, compact }) => {
+export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, itemCount, locked, onPress, compact }) => {
   const { colors } = useTheme();
   const meta = PLATFORMS[platform];
   const brand = colors[platform];
@@ -69,23 +74,31 @@ export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, comp
   }
 
   return (
-    <View style={[styles.card, cardStyle(colors)]}>
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole="button"
+      accessibilityLabel="Open shared cart"
+      style={[styles.card, cardStyle(colors)]}
+    >
       <View style={styles.top}>
         <View style={[styles.avatar, { backgroundColor: brand.primary }]}>
           <Text style={[styles.avatarText, { color: brand.textColor }]}>{meta.name[0]}</Text>
         </View>
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>{meta.name} pool</Text>
-          <Text style={[styles.total, { color: colors.textSecondary }]}>Cart {formatINR(cartTotal)}</Text>
+          <Text style={[styles.total, { color: colors.textSecondary }]}>Cart {formatINR(cartTotal)}{itemCount ? ` · ${itemCount} item${itemCount === 1 ? '' : 's'}` : ''}{locked ? ' · locked' : ''}</Text>
         </View>
         {free && (
           <View style={[styles.pill, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>
             <Text style={[styles.pillText, { color: colors.accentText }]}>Free delivery</Text>
           </View>
         )}
+        {onPress && <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />}
       </View>
       <StageLine stage={stage} labels />
-    </View>
+    </TouchableOpacity>
   );
 };
 

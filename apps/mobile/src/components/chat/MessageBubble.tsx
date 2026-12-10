@@ -143,6 +143,24 @@ export const MessageBubble: React.FC<Props> = React.memo(
 
     const failed = message.status === 'failed';
 
+    if (message.type === 'system') {
+      const who = mine ? 'You' : partnerName;
+      const t = message.text || '';
+      const line = t.startsWith('cleared')
+        ? `${who} cleared ${mine ? 'your' : 'their'} items`
+        : `${who} updated ${mine ? 'your' : 'their'} items, ${t}`;
+      return (
+        <View style={styles.systemRow}>
+          <View style={[styles.systemPill, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>
+            <Ionicons name="cart-outline" size={13} color={colors.accentText} />
+            <Text style={[styles.systemText, { color: colors.textSecondary }]} numberOfLines={2}>
+              {line}
+            </Text>
+          </View>
+        </View>
+      );
+    }
+
     return (
       <Animated.View
         style={{
@@ -186,6 +204,9 @@ export const MessageBubble: React.FC<Props> = React.memo(
 );
 
 const styles = StyleSheet.create({
+  systemRow: { alignItems: 'center', marginTop: 8, paddingHorizontal: 24 },
+  systemPill: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 5 },
+  systemText: { fontSize: 12, flexShrink: 1 },
   row: { flexDirection: 'row', paddingHorizontal: 12 },
   rowMine: { justifyContent: 'flex-end' },
   rowPartner: { justifyContent: 'flex-start' },

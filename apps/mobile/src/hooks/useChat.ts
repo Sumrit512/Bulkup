@@ -6,6 +6,8 @@ import {
   MessageStatus,
   MessageType,
   PairSummary,
+  PairCartState,
+  CartItem,
   normalizeMessage,
 } from '@bulkup/shared';
 import { api } from '../services/api';
@@ -113,6 +115,35 @@ export function useChat(opts: {
   }, [summaryKey, refreshSummary, socket.connectCount]);
 
   useEffect(() => setSummary(null), [pairId]);
+
+  // ---- shared cart: loaded over REST, kept live by cart:update ----
+  const [cart, setCart] = useState<PairCartState | null>(null);
+  const refreshCart = useCallback(async () => {
+    const next = await api.getCart(pairId);
+    if (next) setCart(next);
+  }, [pairId]);
+  useEffect(() => {
+    setCart(null);
+    void refreshCart();
+  }, [refreshCart, socket.connectCount]);
+  useEffect(() => {
+    return socket.onCart((e) => {
+      if (e.pairId !== pairId) return;
+      setCart(e.cart);
+      void refreshSummary();
+    });
+  }, [socket, pairId, refreshSummary]);
+  const saveCart = useCallback(
+    async (items: CartItem[]) => {
+      const r = await api.putCart(pairId, items);
+      if (r.cart) {
+        setCart(r.cart);
+        void refreshSummary();
+      }
+      return r;
+    },
+    [pairId, refreshSummary]
+  );
 
   // ---- history (initial + after every reconnect) ----
   const loadLatest = useCallback(async () => {
@@ -364,6 +395,8 @@ export function useChat(opts: {
     partnerLastSeenAt: partnerPresence?.lastSeenAt ?? null,
     connected: socket.connected,
     summary,
+    cart,
+    saveCart,
     refreshSummary,
     patchSummary: (patch: Partial<PairSummary>) => setSummary((s) => (s ? { ...s, ...patch } : s)),
   };

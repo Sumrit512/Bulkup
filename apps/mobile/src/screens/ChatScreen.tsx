@@ -24,6 +24,7 @@ import { PoolProgress } from '../components/chat/PoolProgress';
 import { MessageList, MessageListHandle } from '../components/chat/MessageList';
 import { Composer } from '../components/chat/Composer';
 import { ShareSheet } from '../components/chat/ShareSheet';
+import { CartSheet } from '../components/chat/CartSheet';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
 import { Toast } from '../components/chat/Toast';
 import { ChatMoreSheet } from '../components/chat/ChatMoreSheet';
@@ -58,6 +59,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const [menuMsg, setMenuMsg] = useState<UiMessage | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Keep the Home unread badge cleared while this chat is open.
@@ -180,7 +182,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onMore={() => setMoreOpen(true)}
       />
       <KeyboardAvoidingView style={styles.flex} behavior={RNPlatform.OS === 'ios' ? 'padding' : undefined}>
-        <PoolProgress platform={pairRequest.platform} stage={stage} cartTotal={cartTotal} compact={keyboardOpen || emojiOpen} />
+        <PoolProgress
+          platform={pairRequest.platform}
+          stage={stage}
+          cartTotal={cartTotal}
+          itemCount={chat.summary?.itemCount}
+          locked={chat.cart?.locked}
+          onPress={() => setCartOpen(true)}
+          compact={keyboardOpen || emojiOpen}
+        />
 
         <View style={styles.flex}>
           {chat.loading ? (
@@ -251,10 +261,21 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onToggleBlock={toggleBlock}
         onReport={sendReport}
       />
+      <CartSheet
+        visible={cartOpen}
+        onClose={() => setCartOpen(false)}
+        cart={chat.cart}
+        myId={myId}
+        partnerId={partnerId}
+        partnerName={partnerName}
+        onSave={chat.saveCart}
+        onSaved={setToast}
+      />
       <ShareSheet
         visible={shareOpen}
         onClose={() => setShareOpen(false)}
         onSend={sendAndScroll}
+        onOpenCart={() => setCartOpen(true)}
         myName={user?.name || 'You'}
         myUpiId={user?.upiId}
       />
