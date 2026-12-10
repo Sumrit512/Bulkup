@@ -26,9 +26,11 @@ interface Props {
   onToggleMute: (muted: boolean) => void;
   onToggleBlock: () => void;
   onReport: (reason: ReportReason, note: string) => Promise<boolean>;
+  /** Shown after the order is placed. */
+  onMarkDelivered?: () => void;
 }
 
-export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, platform, pairStatus, muted, blocked, onToggleMute, onToggleBlock, onReport }) => {
+export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, platform, pairStatus, muted, blocked, onToggleMute, onToggleBlock, onReport, onMarkDelivered }) => {
   const { colors } = useTheme();
   const [step, setStep] = useState<'menu' | 'info' | 'report'>('menu');
   const [reason, setReason] = useState<ReportReason | null>(null);
@@ -74,6 +76,7 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
       {step === 'menu' && (
         <View>
           <Row icon="information-circle-outline" label="Pool info" onPress={() => setStep('info')} />
+          {onMarkDelivered && <Row icon="checkmark-done-outline" label="Mark delivered" onPress={() => { onClose(); onMarkDelivered(); }} />}
           <Row
             icon={muted ? 'notifications-off-outline' : 'notifications-outline'}
             label="Mute notifications"

@@ -28,6 +28,8 @@ import { ShareSheet } from '../components/chat/ShareSheet';
 import { CartSheet } from '../components/chat/CartSheet';
 import { QuickActions, QuickChip } from '../components/chat/QuickActions';
 import { ChatActionsProvider } from '../components/chat/ChatActionsContext';
+import { DoneSheet } from '../components/chat/DoneSheet';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
 import { Toast } from '../components/chat/Toast';
 import { ChatMoreSheet } from '../components/chat/ChatMoreSheet';
@@ -128,13 +130,44 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     { id: 'location', label: 'Drop location', icon: 'location-outline' },
     { id: 'upi', label: 'Share UPI', icon: 'card-outline' },
     ...(stage === 'paired' || stage === 'items' ? [{ id: 'ordered', label: 'Order placed', icon: 'bag-check-outline' } as QuickChip] : []),
+    ...(stage === 'ordered' ? [{ id: 'delivered', label: 'Mark delivered', icon: 'checkmark-done-outline' } as QuickChip] : []),
   ];
   const onQuickAction = (id: string) => {
     if (id === 'items') setCartOpen(true);
     else if (id === 'location') openShare('location');
     else if (id === 'upi') openShare('upi');
     else if (id === 'ordered') sendAndScroll({ type: 'status', payload: { stage: 'ordered', text: 'Order placed' } });
+    else if (id === 'delivered') markDelivered();
   };
+  const markDelivered = () => sendAndScroll({ type: 'status', payload: { stage: 'delivered', text: 'Delivered' } });
+
+  // "Order done" sheet: once per user per pool, and reopenable from the Rate button until rated.
+  const [doneOpen, setDoneOpen] = useState(false);
+  const canRate = stage === 'delivered' && chat.summary != null && !chat.summary.ratedByMe;
+  const doneKey = `@cartpool_done_${pairRequest.id}_${myId}`;
+  useEffect(() => {
+    if (!canRate) return;
+    let alive = true;
+    AsyncStorage.getItem(doneKey)
+      .then((v) => {
+        if (!alive || v) return;
+        setDoneOpen(true);
+        AsyncStorage.setItem(doneKey, '1').catch(() => {});
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [canRate, doneKey]);
+  const submitRating = async (stars: number, comment: string) => {
+    const err = await api.submitRating(pairRequest.id, stars, comment);
+    if (err) return err;
+    setDoneOpen(false);
+    chat.patchSummary({ ratedByMe: true });
+    setToast('Thanks for rating');
+    return null;
+  };
+
   const showQuick =
     text.trim().length === 0 && !anySheetOpen && !emojiOpen && !poolClosed && !(keyboardOpen && windowHeight < 600);
 
@@ -201,8 +234,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const isEmpty = !chat.loading && chat.messages.length === 0;
 
   const chatActions = useMemo(
-    () => ({ partnerName, updateUpi: chat.updateUpi, canRate: false, openRate: () => {} }),
-    [partnerName, chat.updateUpi]
+    () => ({ partnerName, updateUpi: chat.updateUpi, canRate, openRate: () => setDoneOpen(true) }),
+    [partnerName, chat.updateUpi, canRate]
   );
 
   return (
@@ -306,6 +339,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onToggleMute={toggleMute}
         onToggleBlock={toggleBlock}
         onReport={sendReport}
+        onMarkDelivered={stage === 'ordered' ? markDelivered : undefined}
       />
       <CartSheet
         visible={cartOpen}
@@ -316,6 +350,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         partnerName={partnerName}
         onSave={chat.saveCart}
         onSaved={setToast}
+      />
+      <DoneSheet
+        visible={doneOpen}
+        partnerName={partnerName}
+        savings={chat.summary?.mySavings ?? null}
+        onSubmit={submitRating}
+        onSkip={() => setDoneOpen(false)}
       />
       <ShareSheet
         visible={shareOpen}

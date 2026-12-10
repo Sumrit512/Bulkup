@@ -445,6 +445,36 @@ export class PairService {
     return exists ? 'locked' : 'missing';
   }
 
+  /** Stamp the delivery time once (idempotent). Returns true the first time. */
+  static async markDelivered(pairId: string): Promise<boolean> {
+    const now = new Date();
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem) {
+      if (mem.deliveredAt) return false;
+      mem.deliveredAt = now;
+      return true;
+    }
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+      const r = await PairRequestModel.updateOne({ _id: pairId, deliveredAt: null }, { $set: { deliveredAt: now } });
+      return r.modifiedCount > 0;
+    }
+    return false;
+  }
+
+  /** Delivered pairs the user belongs to (for savings stats). */
+  static async listDeliveredPairs(userId: string): Promise<any[]> {
+    const mine = (p: any) => p.requesterId === userId || p.targetUserId === userId;
+    const mem = inMemoryPairRequests.filter((p) => mine(p) && p.deliveredAt);
+    if (isMongoConnected()) {
+      const docs = await PairRequestModel.find({
+        $or: [{ requesterId: userId }, { targetUserId: userId }],
+        deliveredAt: { $ne: null },
+      }).lean();
+      return [...docs.map((d: any) => ({ ...d, id: d._id.toString() })), ...mem];
+    }
+    return mem;
+  }
+
   static async lockCart(pairId: string): Promise<void> {
     const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
     if (mem) mem.cartLocked = true;

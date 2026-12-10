@@ -390,6 +390,20 @@ export const api = {
     }
   },
 
+  async submitRating(pairRequestId: string, stars: number, comment: string): Promise<string | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/rating`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ stars, comment }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return null;
+    } catch (err: any) {
+      return err?.message || 'Could not send rating';
+    }
+  },
+
   async getCart(pairRequestId: string): Promise<PairCartState | null> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/cart`, { headers: authHeaders() });

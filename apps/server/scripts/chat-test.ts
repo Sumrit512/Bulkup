@@ -7,11 +7,12 @@ import http from 'http';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { io as connect, Socket } from 'socket.io-client';
-import { SOCKET_EVENTS as EV, getQuickReplies } from '@bulkup/shared';
+import { SOCKET_EVENTS as EV, calculateCart, calculateSavings, getQuickReplies } from '@bulkup/shared';
 import { SocketService } from '../src/services/socketService';
 import { AuthService } from '../src/services/authService';
 import { PairService } from '../src/services/pairService';
 import { ChatService, chatMemory } from '../src/services/chatService';
+import { RatingService } from '../src/services/ratingService';
 import { CartService } from '../src/services/cartService';
 import { ModerationService } from '../src/services/moderationService';
 import { PushService } from '../src/services/pushService';
@@ -398,6 +399,44 @@ async function setupMongo(): Promise<boolean> {
     const stored = (await ChatService.list(pr.id, { viewerId: Y.id })).messages.find((m) => m.id === id)!;
     check('upi: stored card is received', (stored.payload as any).status === 'received');
     x.disconnect(); y.disconnect();
+  }
+
+  // ---------- delivered, savings, ratings ----------
+  {
+    const { X, Y, pr } = await fresh('80');
+    const xu = { id: X.id, name: 'Xan80' };
+    const yu = { id: Y.id, name: 'Yas80' };
+    const del = { type: 'status', payload: { stage: 'delivered', text: 'Delivered' } };
+    check('delivered: rejected before order placed', !(await ChatService.send(pr.id, xu, { ...del, clientId: 'dlv-early-00001' })).ok);
+    await CartService.put(pr.id, xu, [{ name: 'Rice', qty: 1, price: 120 }]);
+    await CartService.put(pr.id, yu, [{ name: 'Oil', qty: 1, price: 90 }]);
+    const sv = calculateSavings(await CartService.state((await PairService.getById(pr.id))!));
+    check('savings: pooled cart gets free delivery -> 35 + 6 each', sv.length === 2 && sv.every((s) => s.deliverySaved === 35 && s.handlingSaved === 6 && s.total === 41), sv);
+    const solo = calculateSavings({ carts: [], calc: calculateCart([{ userId: 'a', items: [{ id: '1', name: 'x', qty: 1, price: 300 }] }], ['a', 'b'], 199) });
+    check('savings: no saving when the partner has no items or no free delivery gain', solo.every((s) => s.total === 0), solo);
+    check('rating: rejected before delivery', !(await RatingService.submit(pr.id, X.id, 5, 'great')).ok);
+    await ChatService.send(pr.id, xu, { type: 'status', payload: { stage: 'ordered', text: 'Order placed' }, clientId: 'dlv-ordered-0001' });
+    const d1 = await ChatService.send(pr.id, yu, { ...del, clientId: 'dlv-done-0000001' });
+    check('delivered: accepted after order placed', d1.ok, d1);
+    const cs = await CartService.get(pr.id, X.id);
+    check('delivered: cart stays locked', cs.ok && cs.cart.locked);
+    const sum = await ChatService.summary(pr.id, X.id);
+    check('delivered: summary stage + deliveredAt + savings', sum?.stage === 'delivered' && !!sum.deliveredAt && sum.mySavings?.total === 41 && sum.ratedByMe === false, sum);
+
+    check('rating: non-member rejected', !(await RatingService.submit(pr.id, C.id, 5, '')).ok);
+    check('rating: 0 / 6 / 2.5 / string stars rejected', !(await RatingService.submit(pr.id, X.id, 0, '')).ok && !(await RatingService.submit(pr.id, X.id, 6, '')).ok && !(await RatingService.submit(pr.id, X.id, 2.5, '')).ok && !(await RatingService.submit(pr.id, X.id, '5', '')).ok);
+    check('rating: 141 char comment rejected', !(await RatingService.submit(pr.id, X.id, 5, 'x'.repeat(141))).ok);
+    check('rating: X rates Y', (await RatingService.submit(pr.id, X.id, 5, 'Very punctual')).ok);
+    const again = await RatingService.submit(pr.id, X.id, 1, 'changed my mind');
+    check('rating: only one per person per pool', !again.ok && again.code === 409, again);
+    check('rating: partner can still rate', (await RatingService.submit(pr.id, Y.id, 4, '')).ok);
+    const ys = await RatingService.stats(Y.id);
+    check('rating: Y has 1 rating of 5 stars (rated by X only, about Y)', ys.count === 1 && ys.avg === 5, ys);
+    const xs = await RatingService.stats(X.id);
+    check('rating: rating is of the other user, never self', xs.count === 1 && xs.avg === 4, xs);
+    check('rating: summary shows ratedByMe', (await ChatService.summary(pr.id, X.id))?.ratedByMe === true);
+    const rec = await RatingService.recent(Y.id);
+    check('rating: comment shows rater first name only', rec.length === 1 && rec[0].raterFirstName === 'Xan80' && rec[0].comment === 'Very punctual', rec);
   }
 
   // ---------- shared cart ----------

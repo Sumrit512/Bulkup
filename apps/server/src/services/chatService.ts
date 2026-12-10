@@ -14,6 +14,7 @@ import {
   UpiPayload,
   PLATFORMS,
   calculateCart,
+  calculateSavings,
   calculateSplit,
   calculateSplitFromCart,
   derivePoolStage,
@@ -25,6 +26,7 @@ import { AuthService } from './authService';
 import { PairService } from './pairService';
 import { PushService } from './pushService';
 import { CartService } from './cartService';
+import { RatingService } from './ratingService';
 import { SocketService } from './socketService';
 
 /** In-memory store, used only when MongoDB is not connected. */
@@ -259,6 +261,14 @@ export class ChatService {
           : calculateSplit(messages, [pair.requesterId, pair.targetUserId], names);
     }
 
+    if (!opts.system && (pair as any).cancelledAt) return fail('This pool was cancelled', 409);
+    if (v.type === 'status' && (v.payload as StatusPayload | null)?.stage === 'delivered') {
+      const cd = await PairService.getCartData(pairId);
+      const { messages: hist } = await this.list(pairId, { viewerId: sender.id });
+      const st = derivePoolStage(hist.filter((m) => !m.deletedAt));
+      if (!(cd?.locked || st === 'ordered' || st === 'delivered')) return fail('Place the order first', 409);
+    }
+
     const deliverNow = !suppressed && (SocketService.isOnline(partnerId) || this.isDemoBot(pair, partnerId));
     const now = new Date();
     const data: any = {
@@ -308,6 +318,11 @@ export class ChatService {
     // Posting "Order placed" locks the shared cart for both users.
     if (v.type === 'status' && (v.payload as StatusPayload | null)?.stage === 'ordered') {
       await PairService.lockCart(pairId);
+      void CartService.broadcast(pairId);
+    }
+    if (v.type === 'status' && (v.payload as StatusPayload | null)?.stage === 'delivered') {
+      await PairService.lockCart(pairId);
+      await PairService.markDelivered(pairId);
       void CartService.broadcast(pairId);
     }
 
@@ -592,6 +607,13 @@ export class ChatService {
       split = calculateSplit(live, ids, names);
     }
     if (cartData?.locked && (stage === 'paired' || stage === 'items')) stage = 'ordered';
+    const rawPair: any = await PairService.getById(pairId);
+    if (rawPair?.deliveredAt) stage = 'delivered';
+    const cartState = await CartService.state(pair);
+    const mySavings = calculateSavings(cartState).find((s) => s.userId === viewerId) || null;
+    const cancelledByName = rawPair?.cancelledBy
+      ? rawPair.cancelledBy === pair.requesterId ? pair.requesterName : pair.targetUserName || 'Partner'
+      : null;
     return {
       cartTotal,
       itemCount,
@@ -599,6 +621,12 @@ export class ChatService {
       perUser,
       split,
       fromCart,
+      expiresAt: rawPair?.expiresAt || null,
+      deliveredAt: rawPair?.deliveredAt || null,
+      cancelledAt: rawPair?.cancelledAt || null,
+      cancelledByName,
+      ratedByMe: await RatingService.hasRated(pairId, viewerId),
+      mySavings,
       muted: await PairService.isMutedBy(pairId, viewerId),
       blockedByMe: await AuthService.hasBlocked(viewerId, this.partnerOf(pair, viewerId)),
     };

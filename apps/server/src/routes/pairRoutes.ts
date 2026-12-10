@@ -6,6 +6,7 @@ import {
 } from '../middleware/auth';
 import { PairService } from '../services/pairService';
 import { CartService } from '../services/cartService';
+import { RatingService } from '../services/ratingService';
 import { AuthService } from '../services/authService';
 import { ChatService } from '../services/chatService';
 import { ModerationService } from '../services/moderationService';
@@ -197,6 +198,17 @@ router.patch('/:id/messages/:messageId', requireAuth, async (req: AuthenticatedR
     );
     if (!r.ok) return res.status(r.code).json({ error: r.error });
     return res.json({ success: true, data: r.message });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/pairs/:id/rating {stars, comment?} — rate the partner after delivery (one per person)
+router.post('/:id/rating', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await RatingService.submit(req.params.id as string, req.user!.id, req.body?.stars, req.body?.comment);
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

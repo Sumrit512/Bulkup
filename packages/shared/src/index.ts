@@ -137,6 +137,10 @@ export interface PairRequest {
   message?: string;
   cart?: UserCart[];
   cartLocked?: boolean;
+  expiresAt?: string | Date | null;
+  deliveredAt?: string | Date | null;
+  cancelledAt?: string | Date | null;
+  cancelledBy?: string | null;
   unseenMessageCount?: number;
   isRequestSeen?: boolean;
   lastMessageAt?: string | Date;
@@ -231,6 +235,15 @@ export interface PairSummary {
   split: SplitPayload;
   /** True when totals come from the shared cart rather than legacy items cards. */
   fromCart?: boolean;
+  /** When the pool closes if no order is placed (absent on old pairs). */
+  expiresAt?: string | Date | null;
+  deliveredAt?: string | Date | null;
+  cancelledAt?: string | Date | null;
+  cancelledByName?: string | null;
+  /** The viewer already rated the partner for this pool. */
+  ratedByMe?: boolean;
+  /** The viewer's estimated saving from the current cart. */
+  mySavings?: UserSavings | null;
   /** Whether the requesting user muted this chat. */
   muted: boolean;
   /** Whether the requesting user blocked the partner. */
@@ -515,4 +528,60 @@ const QUICK_REPLIES_BY_STAGE: Record<PoolStage, string[]> = {
 export function getQuickReplies(stage: PoolStage, recentTexts: string[]): string[] {
   const used = new Set(recentTexts.slice(-5).map((t) => (t || '').trim().toLowerCase()));
   return (QUICK_REPLIES_BY_STAGE[stage] || []).filter((r) => !used.has(r.toLowerCase())).slice(0, 3);
+}
+
+// ---------- savings, ratings, pool lifetime ----------
+
+/** What a person would typically pay in delivery charges ordering alone (INR). */
+export const SOLO_DELIVERY_FEE = 35;
+/** Minutes a pool stays open after acceptance, unless the order is placed. */
+export const POOL_DURATION_MINUTES = 60;
+export const RATING_LIMITS = { minStars: 1, maxStars: 5, maxComment: 140 } as const;
+
+export interface UserSavings {
+  userId: string;
+  deliverySaved: number;
+  handlingSaved: number;
+  total: number;
+}
+
+/**
+ * Estimated saving per user. Delivery: the pooled cart got free delivery but this person's own items alone
+ * would not have. Handling: they pay half of SPLIT_HANDLING_FEE instead of all of it (needs both carts non-empty).
+ */
+export function calculateSavings(cart: { carts?: UserCart[]; calc: CartCalc }): UserSavings[] {
+  const { calc } = cart;
+  const bothHaveItems = calc.perUser.length === 2 && calc.perUser.every((u) => u.subtotal > 0);
+  return calc.perUser.map((u) => {
+    const deliverySaved = u.subtotal > 0 && calc.isFree && u.subtotal < calc.freeThreshold ? SOLO_DELIVERY_FEE : 0;
+    const handlingSaved = u.subtotal > 0 && bothHaveItems ? r2(SPLIT_HANDLING_FEE - SPLIT_HANDLING_FEE / 2) : 0;
+    return { userId: u.userId, deliverySaved, handlingSaved, total: r2(deliverySaved + handlingSaved) };
+  });
+}
+
+export interface RatingEntry {
+  stars: number;
+  comment: string;
+  raterFirstName: string;
+  createdAt: string | Date;
+}
+/** Public neighbour profile. Never contains phone, email, push tokens or block lists. */
+export interface NeighbourProfile {
+  id: string;
+  name: string;
+  avatar?: string;
+  platform?: Platform;
+  ratingAvg: number;
+  ratingCount: number;
+  pairsCompleted: number;
+  phoneVerified: boolean;
+  memberSince: string | Date | null;
+  recentRatings: RatingEntry[];
+}
+export interface UserStats {
+  savedThisMonth: number;
+  totalSaved: number;
+  pairsCompleted: number;
+  ratingAvg: number;
+  ratingCount: number;
 }
