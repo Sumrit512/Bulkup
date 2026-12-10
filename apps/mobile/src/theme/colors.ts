@@ -58,7 +58,7 @@ export const DARK_COLORS: ThemeColors = {
 
   textPrimary: '#F3F4F1', // Warm limestone chalk
   textSecondary: '#A2ABA0', // Soft lichen stone gray
-  textMuted: '#6E776C', // Weathered stone gray
+  textMuted: '#8A9387', // Weathered stone gray (>= 4.5:1 on background)
 
   primaryAccent: '#84A98C', // Aesthetic earthy sage green
   accentText: '#84A98C',
@@ -68,7 +68,7 @@ export const DARK_COLORS: ThemeColors = {
   sageSurface: 'rgba(132, 169, 140, 0.12)',
   sageBorder: 'rgba(132, 169, 140, 0.35)',
   buttonText: '#181A18',
-  tickRead: '#1565C0',
+  tickRead: '#0B3C8A',
   tickReadCard: '#4FC3F7',
   online: '#4ADE80',
 
@@ -112,7 +112,7 @@ export const LIGHT_COLORS: ThemeColors = {
 
   textPrimary: '#1B1E1A', // Deep basalt charcoal
   textSecondary: '#565F54', // Slate stone gray
-  textMuted: '#849081', // Weathered light stone
+  textMuted: '#667362', // Weathered light stone (>= 4.5:1 on background)
 
   primaryAccent: '#4D7858', // Deep organic sage green (high contrast on light)
   accentText: '#4D7858',
@@ -122,7 +122,7 @@ export const LIGHT_COLORS: ThemeColors = {
   sageSurface: 'rgba(77, 120, 88, 0.12)',
   sageBorder: 'rgba(77, 120, 88, 0.3)',
   buttonText: '#FFFFFF',
-  tickRead: '#1565C0',
+  tickRead: '#A5DCFF',
   tickReadCard: '#1E88E5',
   online: '#15803D',
 
