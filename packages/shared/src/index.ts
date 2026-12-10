@@ -69,6 +69,10 @@ export interface UserProfile {
   upiId?: string;
   building?: string;
   lastSeenAt?: string | Date | null;
+  /** Users this user has blocked (own profile only). */
+  blockedUserIds?: string[];
+  /** Default true. When false: no read receipts sent and no blue ticks shown. */
+  readReceipts?: boolean;
   createdAt?: string | Date;
   updatedAt?: string | Date;
 }
@@ -93,6 +97,7 @@ export interface UpdateProfileDTO {
   avatar?: string;
   upiId?: string;
   building?: string;
+  readReceipts?: boolean;
 }
 
 export interface Ping {
@@ -205,6 +210,22 @@ export interface ChatMessage {
   deliveredAt?: string | Date | null;
   readAt?: string | Date | null;
   deletedAt?: string | Date | null;
+}
+
+export type ReportReason = 'spam' | 'abusive' | 'scam' | 'other';
+export const REPORT_REASONS: ReportReason[] = ['spam', 'abusive', 'scam', 'other'];
+
+/** Full-history totals for a pair, computed server-side. */
+export interface PairSummary {
+  cartTotal: number;
+  itemCount: number;
+  stage: PoolStage;
+  perUser: Array<{ userId: string; itemsTotal: number }>;
+  split: SplitPayload;
+  /** Whether the requesting user muted this chat. */
+  muted: boolean;
+  /** Whether the requesting user blocked the partner. */
+  blockedByMe: boolean;
 }
 
 export const CHAT_LIMITS = {

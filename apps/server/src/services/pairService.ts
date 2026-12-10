@@ -18,7 +18,7 @@ function sanitizeUserKey(userId: string): string {
 function enrichPairForUser(
   rawDoc: any,
   userId: string,
-  pairMessages: Array<{ senderId: string; createdAt: string | Date }>
+  pairMessages: Array<{ senderId: string; createdAt: string | Date; suppressed?: boolean }>
 ): PairRequest {
   const userKey = sanitizeUserKey(userId);
   const lastReadRaw = rawDoc.lastReadAtByUser?.[userKey] || rawDoc.lastReadAtByUser?.[userId];
@@ -29,6 +29,7 @@ function enrichPairForUser(
   let lastMessageSenderId: string | undefined;
 
   for (const m of pairMessages) {
+    if (m.suppressed && m.senderId !== userId) continue;
     const msgTime = new Date(m.createdAt).getTime();
     if (!lastMessageAt || msgTime >= new Date(lastMessageAt).getTime()) {
       lastMessageAt = m.createdAt;
@@ -50,6 +51,7 @@ function enrichPairForUser(
   cleaned.pingId = rawDoc.pingId?.toString?.() || rawDoc.pingId;
   delete cleaned._id;
   delete cleaned.__v;
+  delete cleaned.mutedBy;
   delete cleaned.lastReadAtByUser;
   delete cleaned.requestSeenByUser;
 
@@ -203,19 +205,19 @@ export class PairService {
           .lean();
 
         const pairIds = docs.map((d: any) => d._id.toString());
-        const msgsByPair = new Map<string, Array<{ senderId: string; createdAt: Date }>>();
+        const msgsByPair = new Map<string, Array<{ senderId: string; createdAt: Date; suppressed?: boolean }>>();
 
         if (pairIds.length > 0) {
           const allMsgs = await ChatMessageModel.find({
             pairRequestId: { $in: pairIds },
           })
-            .select('pairRequestId senderId createdAt')
+            .select('pairRequestId senderId createdAt suppressed')
             .lean();
 
           for (const m of allMsgs as any[]) {
             const pid = String(m.pairRequestId);
             const arr = msgsByPair.get(pid) || [];
-            arr.push({ senderId: m.senderId, createdAt: m.createdAt });
+            arr.push({ senderId: m.senderId, createdAt: m.createdAt, suppressed: m.suppressed });
             msgsByPair.set(pid, arr);
           }
         }
@@ -376,6 +378,29 @@ export class PairService {
     }
 
     return result;
+  }
+
+  static async isMutedBy(pairId: string, userId: string): Promise<boolean> {
+    const pair: any = await this.getById(pairId);
+    return Array.isArray(pair?.mutedBy) && pair.mutedBy.includes(userId);
+  }
+
+  static async setMuted(pairId: string, userId: string, muted: boolean): Promise<boolean> {
+    const pair = await this.getById(pairId);
+    if (!pair || (pair.requesterId !== userId && pair.targetUserId !== userId)) return false;
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem) {
+      const set = new Set<string>(mem.mutedBy || []);
+      muted ? set.add(userId) : set.delete(userId);
+      mem.mutedBy = Array.from(set);
+    }
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+      await PairRequestModel.updateOne(
+        { _id: pairId },
+        muted ? { $addToSet: { mutedBy: userId } } : { $pull: { mutedBy: userId } }
+      ).catch((err) => console.error('[PairService] setMuted error:', err));
+    }
+    return true;
   }
 
   /**

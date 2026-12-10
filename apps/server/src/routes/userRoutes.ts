@@ -1,6 +1,8 @@
 import { Router, Response } from 'express';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth';
 import { AuthHttpError, AuthService } from '../services/authService';
+import { ModerationService } from '../services/moderationService';
+import { isExpoPushToken } from '../services/pushService';
 
 const router = Router();
 
@@ -15,12 +17,13 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) 
 // PATCH /api/users/me
 router.patch('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { name, avatar, upiId, building } = req.body || {};
+    const { name, avatar, upiId, building, readReceipts } = req.body || {};
     const updated = await AuthService.updateProfile(req.user!.id, {
       name,
       avatar,
       upiId,
       building,
+      readReceipts: typeof readReceipts === 'boolean' ? readReceipts : undefined,
     });
 
     return res.json({
@@ -34,6 +37,40 @@ router.patch('/me', requireAuth, async (req: AuthenticatedRequest, res: Response
     console.error('[UserRoutes] PATCH /me error:', err);
     return res.status(500).json({ error: 'SERVER_ERROR', message: err.message || 'Could not update profile.' });
   }
+});
+
+// POST /api/users/block {userId}
+router.post('/block', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await ModerationService.block(req.user!.id, String(req.body?.userId || ''), true);
+    return r.ok ? res.json({ success: true }) : res.status(400).json({ error: r.error });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /api/users/block/:userId
+router.delete('/block/:userId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await ModerationService.block(req.user!.id, String(req.params.userId || ''), false);
+    return r.ok ? res.json({ success: true }) : res.status(400).json({ error: r.error });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/users/push-token {token}   DELETE /api/users/push-token {token}
+router.post('/push-token', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const token = req.body?.token;
+  if (!isExpoPushToken(token)) return res.status(400).json({ error: 'Invalid push token' });
+  await AuthService.addPushToken(req.user!.id, token);
+  return res.json({ success: true });
+});
+router.delete('/push-token', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const token = req.body?.token;
+  if (typeof token !== 'string') return res.status(400).json({ error: 'token is required' });
+  await AuthService.removePushToken(req.user!.id, token);
+  return res.json({ success: true });
 });
 
 export default router;

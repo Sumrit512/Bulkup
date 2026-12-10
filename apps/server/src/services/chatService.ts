@@ -9,18 +9,22 @@ import {
   MessageStatus,
   MessageType,
   PairRequest,
+  PairSummary,
   StatusPayload,
   UpiPayload,
   calculateSplit,
+  derivePoolStage,
   normalizeMessage,
 } from '@bulkup/shared';
 import { ChatMessageModel } from '../models/ChatMessage';
 import { isMongoConnected } from '../config/db';
+import { AuthService } from './authService';
 import { PairService } from './pairService';
+import { PushService } from './pushService';
 import { SocketService } from './socketService';
 
 /** In-memory store, used only when MongoDB is not connected. */
-export const chatMemory: ChatMessage[] = [];
+export const chatMemory: Array<ChatMessage & { suppressed?: boolean }> = [];
 
 export interface SendInput {
   type?: string;
@@ -42,10 +46,21 @@ const isStr = (v: unknown, max: number): v is string => typeof v === 'string' &&
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function toMessage(doc: any): ChatMessage {
+function toMessage(doc: any): Internal {
   const id = (doc._id || doc.id).toString();
   const { _id, __v, ...rest } = doc.toObject ? doc.toObject() : doc;
-  return normalizeMessage({ ...rest, id, pairRequestId: String(rest.pairRequestId) } as ChatMessage);
+  return normalizeMessage({ ...rest, id, pairRequestId: String(rest.pairRequestId) } as ChatMessage) as Internal;
+}
+
+type Internal = ChatMessage & { suppressed?: boolean };
+
+/** What a given user is allowed to see: no suppressed messages from others, no blue ticks if receipts are off. */
+function shapeFor(messages: Internal[], viewerId: string, viewerReceipts: boolean): ChatMessage[] {
+  return messages
+    .filter((m) => !(m.suppressed && m.senderId !== viewerId))
+    .map(({ suppressed, ...m }) =>
+      !viewerReceipts && m.senderId === viewerId && m.status === 'read' ? { ...m, status: 'delivered' as MessageStatus } : m
+    );
 }
 
 /** Validates + sanitises a client supplied message. Never trusts status, sender or timestamps. */
@@ -135,10 +150,21 @@ export class ChatService {
 
   // ---------- fetch ----------
 
+  /** `viewerId` shapes the result for that user (suppressed messages hidden, receipts privacy). */
   static async list(
     pairId: string,
-    opts: { limit?: number; before?: string } = {}
+    opts: { limit?: number; before?: string; viewerId?: string } = {}
   ): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+    const raw = await this.listRaw(pairId, opts);
+    if (!opts.viewerId) return { messages: raw.messages.map(({ suppressed, ...m }: Internal) => m), hasMore: raw.hasMore };
+    const receipts = await AuthService.readReceiptsOn(opts.viewerId);
+    return { messages: shapeFor(raw.messages, opts.viewerId, receipts), hasMore: raw.hasMore };
+  }
+
+  private static async listRaw(
+    pairId: string,
+    opts: { limit?: number; before?: string } = {}
+  ): Promise<{ messages: Internal[]; hasMore: boolean }> {
     const paged = opts.limit !== undefined;
     const limit = Math.min(Math.max(Number(opts.limit) || CHAT_LIMITS.pageSize, 1), CHAT_LIMITS.maxPageSize);
 
@@ -169,13 +195,13 @@ export class ChatService {
       }
     }
 
-    let all = chatMemory.filter((m) => m.pairRequestId === pairId);
+    let all = (chatMemory as Internal[]).filter((m) => m.pairRequestId === pairId);
     if (opts.before) {
       const idx = all.findIndex((m) => m.id === opts.before);
       if (idx >= 0) all = all.slice(0, idx);
     }
-    if (!paged) return { messages: all.map(normalizeMessage), hasMore: false };
-    return { messages: all.slice(-limit).map(normalizeMessage), hasMore: all.length > limit };
+    if (!paged) return { messages: all.map(normalizeMessage) as Internal[], hasMore: false };
+    return { messages: all.slice(-limit).map(normalizeMessage) as Internal[], hasMore: all.length > limit };
   }
 
   // ---------- send ----------
@@ -191,6 +217,11 @@ export class ChatService {
     const v = validate(input);
     if (!v.ok) return fail(v.error);
 
+    const partnerId = this.partnerOf(pair, sender.id);
+    if (await AuthService.hasBlocked(sender.id, partnerId)) return fail('You blocked this user. Unblock to send messages.', 403);
+    // The partner blocked the sender: store the message, but never deliver, notify or push it.
+    const suppressed = await AuthService.hasBlocked(partnerId, sender.id);
+
     const clientId =
       typeof input.clientId === 'string' && input.clientId.length >= 8 && input.clientId.length <= 64
         ? input.clientId
@@ -205,7 +236,7 @@ export class ChatService {
 
     let payload = v.payload;
     if (v.type === 'split') {
-      const { messages } = await this.list(pairId);
+      const { messages } = await this.list(pairId, { viewerId: sender.id });
       const names: Record<string, string> = {
         [pair.requesterId]: pair.requesterName,
         [pair.targetUserId]: pair.targetUserName || 'Partner',
@@ -213,8 +244,7 @@ export class ChatService {
       payload = calculateSplit(messages, [pair.requesterId, pair.targetUserId], names);
     }
 
-    const partnerId = this.partnerOf(pair, sender.id);
-    const deliverNow = SocketService.isOnline(partnerId) || this.isDemoBot(pair, partnerId);
+    const deliverNow = !suppressed && (SocketService.isOnline(partnerId) || this.isDemoBot(pair, partnerId));
     const now = new Date();
     const data: any = {
       pairRequestId: pairId,
@@ -228,11 +258,12 @@ export class ChatService {
       deliveredAt: deliverNow ? now : null,
       readAt: null,
       deletedAt: null,
+      suppressed,
       createdAt: now,
       ...(clientId ? { clientId } : {}),
     };
 
-    let message: ChatMessage | null = null;
+    let message: Internal | null = null;
     if (isMongoConnected()) {
       try {
         const doc = await ChatMessageModel.create(data);
@@ -246,11 +277,18 @@ export class ChatService {
         return fail('Could not save message', 500);
       }
     } else {
-      message = normalizeMessage({ ...data, id: crypto.randomUUID() });
+      message = normalizeMessage({ ...data, id: crypto.randomUUID() }) as Internal;
       chatMemory.push(message);
     }
 
-    SocketService.notifyNewMessage(message, pair, partnerId);
+    const { suppressed: _s, ...publicMessage } = message;
+    if (!suppressed) {
+      SocketService.notifyNewMessage(publicMessage, pair, partnerId);
+      // Push only when the partner has no live socket, has not muted this chat and is a real user.
+      if (!SocketService.isOnline(partnerId) && !(await PairService.isMutedBy(pairId, partnerId))) {
+        void PushService.notifyMessage(partnerId, sender.name, publicMessage, pairId);
+      }
+    }
 
     // A demo neighbour answering means they "saw" everything so far.
     if (this.isDemoBot(pair, sender.id)) {
@@ -259,7 +297,7 @@ export class ChatService {
       this.scheduleDemoReply(pair, message);
     }
 
-    return { ok: true, message, created: true };
+    return { ok: true, message: publicMessage, created: true };
   }
 
   private static async findByClientId(
@@ -269,9 +307,14 @@ export class ChatService {
   ): Promise<ChatMessage | null> {
     if (isMongoConnected()) {
       const doc = await ChatMessageModel.findOne({ pairRequestId: pairId, clientId, senderId }).lean();
-      return doc ? toMessage(doc) : null;
+      if (!doc) return null;
+      const { suppressed, ...m } = toMessage(doc);
+      return m;
     }
-    return chatMemory.find((m) => m.pairRequestId === pairId && m.clientId === clientId && m.senderId === senderId) || null;
+    const found = chatMemory.find((m) => m.pairRequestId === pairId && m.clientId === clientId && m.senderId === senderId);
+    if (!found) return null;
+    const { suppressed, ...m } = found;
+    return m;
   }
 
   // ---------- receipts ----------
@@ -282,13 +325,15 @@ export class ChatService {
     const ids = pairs.map((p) => p.id);
     if (!ids.length) return;
     const now = new Date();
+    const blocked = await AuthService.getBlocked(userId);
 
     let touched: Array<{ id: string; pairId: string; senderId: string }> = [];
     if (isMongoConnected()) {
       const docs: any[] = await ChatMessageModel.find({
         pairRequestId: { $in: ids },
-        senderId: { $ne: userId },
+        senderId: { $nin: [userId, ...blocked] },
         status: 'sent',
+        suppressed: { $ne: true },
       })
         .select('_id pairRequestId senderId')
         .lean();
@@ -301,14 +346,14 @@ export class ChatService {
       touched = docs.map((d) => ({ id: d._id.toString(), pairId: String(d.pairRequestId), senderId: d.senderId }));
     } else {
       for (const m of chatMemory) {
-        if (ids.includes(m.pairRequestId) && m.senderId !== userId && m.status === 'sent') {
+        if (ids.includes(m.pairRequestId) && m.senderId !== userId && !blocked.includes(m.senderId) && !m.suppressed && m.status === 'sent') {
           m.status = 'delivered';
           m.deliveredAt = now;
           touched.push({ id: m.id, pairId: m.pairRequestId, senderId: m.senderId });
         }
       }
     }
-    this.emitGrouped(touched, 'delivered', now);
+    await this.emitGrouped(touched, 'delivered', now);
   }
 
   /** Mark partner messages up to (and including) upToMessageId as read by `userId`. */
@@ -320,6 +365,11 @@ export class ChatService {
   ): Promise<boolean> {
     const pair = await this.assertMember(pairId, userId);
     if (!pair) return false;
+    // Always keep the unread badge in sync.
+    await PairService.markChatRead(pairId, userId).catch(() => {});
+    // Reader turned receipts off, or blocked the partner: nothing visible changes for the partner.
+    if (!(await AuthService.readReceiptsOn(userId))) return true;
+    if (await AuthService.hasBlocked(userId, this.partnerOf(pair, userId))) return true;
     const now = new Date();
     let touched: Array<{ id: string; pairId: string; senderId: string }> = [];
 
@@ -332,6 +382,7 @@ export class ChatService {
         pairRequestId: pairId,
         senderId: { $ne: userId },
         status: { $in: ['sent', 'delivered'] },
+        suppressed: { $ne: true },
         createdAt: { $lte: ref.createdAt },
       })
         .select('_id senderId')
@@ -356,6 +407,7 @@ export class ChatService {
           i <= refIdx &&
           m.pairRequestId === pairId &&
           m.senderId !== userId &&
+          !m.suppressed &&
           (m.status === 'sent' || m.status === 'delivered')
         ) {
           m.status = 'read';
@@ -366,13 +418,11 @@ export class ChatService {
       });
     }
 
-    // keep the existing unread badge in sync
-    await PairService.markChatRead(pairId, userId).catch(() => {});
-    if (touched.length || !opts.silentIfNone) this.emitGrouped(touched, 'read', now);
+    if (touched.length || !opts.silentIfNone) await this.emitGrouped(touched, 'read', now);
     return true;
   }
 
-  private static emitGrouped(
+  private static async emitGrouped(
     touched: Array<{ id: string; pairId: string; senderId: string }>,
     status: MessageStatus,
     at: Date
@@ -384,7 +434,11 @@ export class ChatService {
       g.ids.push(t.id);
       groups.set(key, g);
     }
-    groups.forEach((g) => SocketService.emitStatus(g.senderId, { pairId: g.pairId, messageIds: g.ids, status, at }));
+    for (const g of groups.values()) {
+      // Blue ticks only when both sides have receipts on: a sender with receipts off keeps seeing 'delivered'.
+      if (status === 'read' && !(await AuthService.readReceiptsOn(g.senderId))) continue;
+      SocketService.emitStatus(g.senderId, { pairId: g.pairId, messageIds: g.ids, status, at });
+    }
   }
 
   // ---------- delete ----------
@@ -413,6 +467,39 @@ export class ChatService {
     }
     SocketService.emitDeleted(pair, { pairId, messageId, deletedAt: now });
     return { ok: true, deletedAt: now, pair };
+  }
+
+  // ---------- summary ----------
+
+  static async summary(pairId: string, viewerId: string): Promise<PairSummary | null> {
+    const pair = await this.assertMember(pairId, viewerId);
+    if (!pair) return null;
+    const { messages } = await this.list(pairId, { viewerId });
+    const live = messages.filter((m) => !m.deletedAt);
+    const perUser = [pair.requesterId, pair.targetUserId].map((userId) => ({
+      userId,
+      itemsTotal: round2(
+        live
+          .filter((m) => m.type === 'items' && m.senderId === userId)
+          .reduce((a, m) => a + ((m.payload as ItemsPayload | null)?.total || 0), 0)
+      ),
+    }));
+    const itemCount = live
+      .filter((m) => m.type === 'items')
+      .reduce((a, m) => a + ((m.payload as ItemsPayload | null)?.items || []).reduce((n, i) => n + i.qty, 0), 0);
+    const names: Record<string, string> = {
+      [pair.requesterId]: pair.requesterName,
+      [pair.targetUserId]: pair.targetUserName || 'Partner',
+    };
+    return {
+      cartTotal: round2(perUser.reduce((a, u) => a + u.itemsTotal, 0)),
+      itemCount,
+      stage: derivePoolStage(live),
+      perUser,
+      split: calculateSplit(live, [pair.requesterId, pair.targetUserId], names),
+      muted: await PairService.isMutedBy(pairId, viewerId),
+      blockedByMe: await AuthService.hasBlocked(viewerId, this.partnerOf(pair, viewerId)),
+    };
   }
 
   // ---------- demo neighbour ----------

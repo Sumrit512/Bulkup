@@ -6,6 +6,7 @@ import {
 } from '../middleware/auth';
 import { PairService } from '../services/pairService';
 import { ChatService } from '../services/chatService';
+import { ModerationService } from '../services/moderationService';
 import { PingService } from '../services/pingService';
 
 const router = Router();
@@ -160,6 +161,7 @@ router.get('/:id/messages', requireAuth, async (req: AuthenticatedRequest, res: 
     const { messages, hasMore } = await ChatService.list(id, {
       limit: limitRaw !== undefined && Number.isFinite(limitRaw) ? limitRaw : undefined,
       before,
+      viewerId: user.id,
     });
     return res.json({ success: true, data: messages, hasMore });
   } catch (err: any) {
@@ -177,6 +179,45 @@ router.delete('/:id/messages/:messageId', requireAuth, async (req: Authenticated
     );
     if (!result.ok) return res.status(403).json({ error: result.error });
     return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/pairs/:id/summary — totals from the full history, plus this user's mute/block state
+router.get('/:id/summary', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const summary = await ChatService.summary(req.params.id as string, req.user!.id);
+    if (!summary) return res.status(403).json({ error: 'Not authorized for this conversation' });
+    return res.json({ success: true, data: summary });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/pairs/:id/mute {muted}
+router.post('/:id/mute', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (typeof req.body?.muted !== 'boolean') return res.status(400).json({ error: 'muted (boolean) is required' });
+    const ok = await PairService.setMuted(req.params.id as string, req.user!.id, req.body.muted);
+    if (!ok) return res.status(403).json({ error: 'Not authorized for this conversation' });
+    return res.json({ success: true, muted: req.body.muted });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/pairs/:id/report {reason, note?}
+router.post('/:id/report', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await ModerationService.reportPair(
+      req.user!.id,
+      req.params.id as string,
+      req.body?.reason,
+      req.body?.note
+    );
+    if (!result.ok) return res.status(result.code).json({ error: result.error });
+    return res.status(201).json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

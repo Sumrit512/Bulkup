@@ -11,6 +11,9 @@ const UserSchema = new Schema(
     upiId: { type: String, default: '', trim: true },
     building: { type: String, default: '', trim: true },
     lastSeenAt: { type: Date, default: null },
+    blockedUserIds: { type: [String], default: [] },
+    readReceipts: { type: Boolean, default: true },
+    pushTokens: { type: [String], default: [] },
   },
   {
     timestamps: true,
@@ -19,6 +22,7 @@ const UserSchema = new Schema(
         ret.id = ret._id.toString();
         delete ret._id;
         delete ret.__v;
+        delete ret.pushTokens;
         return ret;
       },
     },

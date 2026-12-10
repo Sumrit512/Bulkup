@@ -17,6 +17,8 @@ const ChatMessageSchema = new Schema(
     deliveredAt: { type: Date, default: null },
     readAt: { type: Date, default: null },
     deletedAt: { type: Date, default: null },
+    /** Stored but never delivered: the recipient had blocked the sender. */
+    suppressed: { type: Boolean, default: false },
   },
   {
     timestamps: true,

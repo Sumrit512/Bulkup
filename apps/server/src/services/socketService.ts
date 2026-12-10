@@ -57,8 +57,27 @@ export class SocketService {
     if (!this.io) return;
     const payload: PresenceUpdate = { userId, online, lastSeenAt: lastSeenAt || null };
     for (const partner of await this.partnerIds(userId)) {
+      if (await this.eitherBlocked(userId, partner)) continue;
       this.io.to(`user:${partner}`).emit(EV.presenceUpdate, payload);
     }
+  }
+
+  private static async eitherBlocked(a: string, b: string): Promise<boolean> {
+    return (await AuthService.hasBlocked(a, b)) || (await AuthService.hasBlocked(b, a));
+  }
+
+  /** After a block/unblock: hide each side's presence from the other, or restore it. Silent for the blocked user. */
+  static async refreshPresencePair(a: string, b: string) {
+    if (!this.io) return;
+    const blocked = await this.eitherBlocked(a, b);
+    const send = async (subject: string, viewer: string) => {
+      const user = await AuthService.getUserById(subject);
+      const online = !blocked && this.isOnline(subject);
+      const payload: PresenceUpdate = { userId: subject, online, lastSeenAt: blocked ? null : user?.lastSeenAt || null };
+      this.io!.to(`user:${viewer}`).emit(EV.presenceUpdate, payload);
+    };
+    await send(a, b);
+    await send(b, a);
   }
 
   static notifyNewMessage(message: ChatMessage, pair: PairRequest, partnerId: string) {
@@ -102,7 +121,9 @@ export class SocketService {
           if (this.rateLimited(event, userId)) return;
           const pair = await ChatService.assertMember(req.pairId, userId);
           if (!pair) return;
-          this.io?.to(`user:${ChatService.partnerOf(pair, userId)}`).emit(event, { pairId: pair.id, userId });
+          const partnerId = ChatService.partnerOf(pair, userId);
+          if (await this.eitherBlocked(userId, partnerId)) return;
+          this.io?.to(`user:${partnerId}`).emit(event, { pairId: pair.id, userId });
         } catch {
           /* typing is best effort */
         }
@@ -139,6 +160,9 @@ export class SocketService {
         const pair = await ChatService.assertMember(String(req?.pairId || ''), userId);
         if (!pair) return reply(ack, { ok: false });
         const partnerId = ChatService.partnerOf(pair, userId);
+        if (await this.eitherBlocked(userId, partnerId)) {
+          return reply(ack, { ok: true, userId: partnerId, online: false, lastSeenAt: null });
+        }
         const partner = await AuthService.getUserById(partnerId);
         reply(ack, {
           ok: true,

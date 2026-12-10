@@ -4,6 +4,7 @@
  */
 process.env.JWT_SECRET = 'chat-test-secret';
 import http from 'http';
+import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { io as connect, Socket } from 'socket.io-client';
 import { SOCKET_EVENTS as EV } from '@bulkup/shared';
@@ -11,6 +12,10 @@ import { SocketService } from '../src/services/socketService';
 import { AuthService } from '../src/services/authService';
 import { PairService } from '../src/services/pairService';
 import { ChatService, chatMemory } from '../src/services/chatService';
+import { ModerationService } from '../src/services/moderationService';
+import { PushService } from '../src/services/pushService';
+import { connectTestDB, isMongoConnected } from '../src/config/db';
+import { ChatMessageModel } from '../src/models/ChatMessage';
 
 let failures = 0;
 const check = (name: string, ok: boolean, extra?: unknown) => {
@@ -30,7 +35,32 @@ const sock = (port: number, token?: string) =>
   connect(`http://localhost:${port}`, { auth: token ? { token } : {}, transports: ['websocket'], reconnection: false });
 const opened = (s: Socket) => new Promise<boolean>((res) => { s.on('connect', () => res(true)); s.on('connect_error', () => res(false)); });
 
+/** Optional real-MongoDB mode. Reads TEST_MONGODB_URI only, and only for databases named test*. */
+async function setupMongo(): Promise<boolean> {
+  const uri = process.env.TEST_MONGODB_URI?.trim();
+  if (!uri) {
+    console.log('SKIP  TEST_MONGODB_URI is not set: running against the in-memory store only.\n');
+    return false;
+  }
+  let dbName = '';
+  try {
+    dbName = decodeURIComponent(new URL(uri).pathname.replace(/^\//, '').split('/')[0] || '');
+  } catch {
+    /* fall through */
+  }
+  if (!dbName.startsWith('test')) {
+    console.error(`REFUSING to run: database name "${dbName}" must start with "test". MONGODB_URI is never used by this script.`);
+    process.exit(2);
+  }
+  await connectTestDB(uri);
+  await mongoose.connection.dropDatabase(); // safe: name verified above
+  await ChatMessageModel.syncIndexes();
+  console.log(`Running against MongoDB database "${dbName}" (dropped at start and end).\n`);
+  return true;
+}
+
 (async () => {
+  const usingMongo = await setupMongo();
   const server = http.createServer();
   SocketService.init(server);
   await new Promise<void>((r) => server.listen(0, r));
@@ -38,14 +68,15 @@ const opened = (s: Socket) => new Promise<boolean>((res) => { s.on('connect', ()
 
   const mk = async (phone: string, name: string) => {
     const u = await AuthService.findOrCreateUserByPhone(phone);
-    (u as any).name = name;
+    if (!usingMongo) (u as any).name = name;
+    else await AuthService.updateProfile(u.id, { name });
     return { ...u, token: jwt.sign({ userId: u.id, phone }, process.env.JWT_SECRET!) };
   };
   const A = await mk('+919000000001', 'Asha');
   const B = await mk('+919000000002', 'Bala');
   const C = await mk('+919000000003', 'Chen');
   const pair = await PairService.requestPair({
-    pingId: 'ping1', requesterId: A.id, requesterName: 'Asha', targetUserId: B.id, targetUserName: 'Bala', platform: 'blinkit',
+    pingId: new mongoose.Types.ObjectId().toString(), requesterId: A.id, requesterName: 'Asha', targetUserId: B.id, targetUserName: 'Bala', platform: 'blinkit',
   });
 
   // 1. unauthenticated / bad token
@@ -137,7 +168,189 @@ const opened = (s: Socket) => new Promise<boolean>((res) => { s.on('connect', ()
   const page2 = await ChatService.list(pair.id, { limit: 3, before: page1.messages[0].id });
   check('pagination pages are disjoint and ordered', page1.messages.length === 3 && page1.hasMore && !page2.messages.some((m) => page1.messages.find((x) => x.id === m.id)));
 
+  // ---------- mongo only: unique clientId index ----------
+  if (usingMongo) {
+    const idx = await ChatMessageModel.collection.indexes();
+    const uq = idx.find((i: any) => i.unique && i.key.pairRequestId === 1 && i.key.clientId === 1);
+    check('unique clientId index exists', !!uq, idx);
+    let dupBlocked = false;
+    try {
+      await ChatMessageModel.collection.insertMany([
+        { pairRequestId: pair.id, senderId: A.id, senderName: 'x', clientId: 'dup-client-id-1', text: 'a', createdAt: new Date() },
+        { pairRequestId: pair.id, senderId: A.id, senderName: 'x', clientId: 'dup-client-id-1', text: 'b', createdAt: new Date() },
+      ]);
+    } catch (e: any) {
+      dupBlocked = e?.code === 11000;
+    }
+    check('index rejects a duplicate (pair, clientId)', dupBlocked);
+    const nulls = await ChatMessageModel.collection.insertMany([
+      { pairRequestId: pair.id, senderId: A.id, senderName: 'x', text: 'legacy1', createdAt: new Date() },
+      { pairRequestId: pair.id, senderId: A.id, senderName: 'x', text: 'legacy2', createdAt: new Date() },
+    ]).then(() => true, () => false);
+    check('index is sparse: messages without clientId never collide', nulls);
+  }
+
+  // ---------- Phase 3: block / unblock ----------
+  const fresh = async (tag: string) => {
+    const X = await mk(`+9190000001${tag}1`, `Xan${tag}`);
+    const Y = await mk(`+9190000001${tag}2`, `Yas${tag}`);
+    const pr = await PairService.requestPair({ pingId: new mongoose.Types.ObjectId().toString(), requesterId: X.id, requesterName: `Xan${tag}`, targetUserId: Y.id, targetUserName: `Yas${tag}`, platform: 'zepto' });
+    return { X, Y, pr };
+  };
+  {
+    const { X, Y, pr } = await fresh('10');
+    const x = sock(port, X.token);
+    const y = sock(port, Y.token);
+    await opened(x); await opened(y);
+    check('block requires a shared chat', !(await ModerationService.block(X.id, C.id, true)).ok);
+    check('X blocks Y', (await ModerationService.block(X.id, Y.id, true)).ok);
+    const leak = once(x, EV.messageNew, 700);
+    const sent = await emitAck(y, EV.messageSend, { pairId: pr.id, clientId: 'blocked-msg-0001', type: 'text', text: 'hello?' });
+    check('blocked sender: save succeeds, ticks stay sent', sent.ok && sent.message.status === 'sent', sent);
+    check('blocker gets no message:new', (await leak) === null);
+    const xs = await ChatService.list(pr.id, { viewerId: X.id });
+    const ys = await ChatService.list(pr.id, { viewerId: Y.id });
+    check('blocker never sees the message', !xs.messages.some((m) => m.id === sent.message.id));
+    check('blocked sender still sees own message', ys.messages.some((m) => m.id === sent.message.id));
+    check('blocker cannot send while blocking', !(await emitAck(x, EV.messageSend, { pairId: pr.id, type: 'text', text: 'hi' })).ok);
+    const tleak = once(x, EV.typingStart, 600);
+    y.emit(EV.typingStart, { pairId: pr.id });
+    check('blocker sees no typing', (await tleak) === null);
+    await wait(1100);
+    const tleak2 = once(y, EV.typingStart, 600);
+    x.emit(EV.typingStart, { pairId: pr.id });
+    check('blocked user sees no typing either', (await tleak2) === null);
+    const py = await emitAck(y, EV.presenceGet, { pairId: pr.id });
+    check('blocked user sees offline and no last seen', py.ok && py.online === false && py.lastSeenAt === null, py);
+    const px = await emitAck(x, EV.presenceGet, { pairId: pr.id });
+    check('blocker sees partner offline too', px.ok && px.online === false, px);
+    // reconnect: suppressed message must not become delivered
+    x.disconnect();
+    await wait(200);
+    const x2 = sock(port, X.token);
+    await opened(x2);
+    await wait(300);
+    const stillSent = (await ChatService.list(pr.id, { viewerId: Y.id })).messages.find((m) => m.id === sent.message.id);
+    check('reconnect does not deliver suppressed messages', stillSent?.status === 'sent', stillSent);
+    check('unread badge ignores suppressed messages', ((await PairService.getUserRequests(X.id)).find((r) => r.id === pr.id)?.unseenMessageCount || 0) === 0);
+    // unblock
+    check('X unblocks Y', (await ModerationService.block(X.id, Y.id, false)).ok);
+    const inc = once(x2, EV.messageNew);
+    const after = await emitAck(y, EV.messageSend, { pairId: pr.id, clientId: 'after-unblock-01', type: 'text', text: 'hi again' });
+    check('after unblock: normal delivery', after.ok && after.message.status === 'delivered' && (await inc)?.id === after.message.id, after);
+    check('hidden message stays hidden after unblock', !(await ChatService.list(pr.id, { viewerId: X.id })).messages.some((m) => m.id === sent.message.id));
+    x2.disconnect(); y.disconnect();
+  }
+
+  // ---------- Phase 3: mute + push (Phase 5) ----------
+  {
+    const { X, Y, pr } = await fresh('20');
+    const pushes: any[] = [];
+    PushService.sender = async (msgs) => { pushes.push(...msgs); return { data: msgs.map(() => ({ status: 'ok' })) }; };
+    await AuthService.addPushToken(Y.id, 'ExponentPushToken[test-token-y]');
+    const x = sock(port, X.token);
+    await opened(x);
+    await emitAck(x, EV.messageSend, { pairId: pr.id, clientId: 'push-msg-000001', type: 'text', text: 'a'.repeat(150) });
+    await wait(150);
+    check('push sent to offline partner', pushes.length === 1 && pushes[0].data.pairId === pr.id && pushes[0].title === 'Xan20', pushes);
+    check('push body truncated to 100 chars', pushes[0]?.body.length <= 100);
+    await emitAck(x, EV.messageSend, { pairId: pr.id, clientId: 'push-msg-000002', type: 'upi', payload: { amount: 120, upiId: 'xy@upi', payeeName: 'X' } });
+    await wait(150);
+    check('card push uses generic label', pushes[1]?.body === 'requested ₹120', pushes[1]);
+    check('muting works', await PairService.setMuted(pr.id, Y.id, true));
+    check('non-member cannot mute', !(await PairService.setMuted(pr.id, C.id, true)));
+    const n = pushes.length;
+    await emitAck(x, EV.messageSend, { pairId: pr.id, clientId: 'push-msg-000003', type: 'text', text: 'muted' });
+    await wait(150);
+    check('no push while muted', pushes.length === n);
+    check('unmute works', await PairService.setMuted(pr.id, Y.id, false));
+    await ModerationService.block(Y.id, X.id, true);
+    await emitAck(x, EV.messageSend, { pairId: pr.id, clientId: 'push-msg-000004', type: 'text', text: 'blocked' });
+    await wait(150);
+    check('no push when recipient blocked sender', pushes.length === n);
+    await ModerationService.block(Y.id, X.id, false);
+    const y = sock(port, Y.token);
+    await opened(y);
+    await emitAck(x, EV.messageSend, { pairId: pr.id, clientId: 'push-msg-000005', type: 'text', text: 'online' });
+    await wait(150);
+    check('no push when recipient is online', pushes.length === n);
+    y.disconnect();
+    await wait(200);
+    PushService.sender = async (msgs) => ({ data: msgs.map(() => ({ status: 'error', details: { error: 'DeviceNotRegistered' } })) });
+    await emitAck(x, EV.messageSend, { pairId: pr.id, clientId: 'push-msg-000006', type: 'text', text: 'bye token' });
+    await wait(200);
+    check('invalid token removed', (await AuthService.getPushTokens(Y.id)).length === 0);
+    x.disconnect();
+  }
+
+  // ---------- Phase 3: report ----------
+  {
+    const { X, pr } = await fresh('30');
+    check('invalid reason rejected', !(await ModerationService.reportPair(X.id, pr.id, 'nope', '')).ok);
+    check('non-member cannot report', !(await ModerationService.reportPair(C.id, pr.id, 'spam', '')).ok);
+    let okCount = 0;
+    for (let i = 0; i < 5; i++) if ((await ModerationService.reportPair(X.id, pr.id, 'spam', 'n')).ok) okCount++;
+    const sixth: any = await ModerationService.reportPair(X.id, pr.id, 'scam', '');
+    check('5 reports per hour allowed, 6th gets 429', okCount === 5 && !sixth.ok && sixth.code === 429, sixth);
+  }
+
+  // ---------- Phase 4: read receipts privacy ----------
+  {
+    const { X: D, Y: E, pr } = await fresh('40');
+    const d = sock(port, D.token); const e = sock(port, E.token);
+    await opened(d); await opened(e);
+    // E (reader) has receipts OFF
+    await AuthService.updateProfile(E.id, { readReceipts: false });
+    const m1 = await emitAck(d, EV.messageSend, { pairId: pr.id, clientId: 'rr-msg-0000001', type: 'text', text: 'one' });
+    const noEv = once(d, EV.messageStatus, 700);
+    check('reader (off) mark read acked', (await emitAck(e, EV.chatRead, { pairId: pr.id, upToMessageId: m1.message.id })).ok);
+    check('reader off: sender gets no read status', (await noEv) === null);
+    const seen = (await ChatService.list(pr.id, { viewerId: D.id })).messages.find((m) => m.id === m1.message.id);
+    check('reader off: message stays delivered, no readAt', seen?.status === 'delivered' && !seen.readAt, seen);
+    check('reader off: unread badge still clears', ((await PairService.getUserRequests(E.id)).find((r) => r.id === pr.id)?.unseenMessageCount || 0) === 0);
+    // both ON -> blue
+    await AuthService.updateProfile(E.id, { readReceipts: true });
+    const m2 = await emitAck(d, EV.messageSend, { pairId: pr.id, clientId: 'rr-msg-0000002', type: 'text', text: 'two' });
+    const rd = once(d, EV.messageStatus);
+    await emitAck(e, EV.chatRead, { pairId: pr.id, upToMessageId: m2.message.id });
+    check('both on: sender gets read', (await rd)?.status === 'read');
+    // sender OFF -> never sees blue
+    await AuthService.updateProfile(D.id, { readReceipts: false });
+    const m3 = await emitAck(d, EV.messageSend, { pairId: pr.id, clientId: 'rr-msg-0000003', type: 'text', text: 'three' });
+    const none = once(d, EV.messageStatus, 700);
+    await emitAck(e, EV.chatRead, { pairId: pr.id, upToMessageId: m3.message.id });
+    check('sender off: no read event', (await none) === null);
+    const listD = (await ChatService.list(pr.id, { viewerId: D.id })).messages;
+    check('sender off: previously read messages show delivered', listD.filter((m) => m.senderId === D.id).every((m) => m.status !== 'read'));
+    const listE = (await ChatService.list(pr.id, { viewerId: E.id })).messages;
+    check('reader on keeps true state', listE.find((m) => m.id === m3.message.id)?.status === 'read');
+    d.disconnect(); e.disconnect();
+  }
+
+  // ---------- Phase 6: summary over more than one page ----------
+  {
+    const { X, Y, pr } = await fresh('50');
+    let expected = 0;
+    let qty = 0;
+    for (let i = 0; i < 40; i++) {
+      const sender = i % 2 ? Y : X;
+      const price = 10 + i;
+      expected += price * 2;
+      qty += 2;
+      const r = await ChatService.send(pr.id, { id: sender.id, name: sender.name || 'n' }, { type: 'items', payload: { items: [{ name: `item${i}`, qty: 2, price }] }, clientId: `sum-msg-${String(i).padStart(6, '0')}` });
+      if (!r.ok) throw new Error(r.error);
+    }
+    await ChatService.send(pr.id, { id: X.id, name: 'x' }, { type: 'status', payload: { stage: 'ordered', text: 'Order placed' }, clientId: 'sum-status-0001' });
+    const page = await ChatService.list(pr.id, { limit: 30, viewerId: X.id });
+    const sum = await ChatService.summary(pr.id, X.id);
+    check('summary covers more than one page', page.hasMore && sum?.cartTotal === expected && sum.itemCount === qty, { sum, expected });
+    check('summary stage + split', sum?.stage === 'ordered' && sum.split.total === expected + 12 && sum.perUser.length === 2, sum);
+    check('summary reports mute/block state', sum?.muted === false && sum?.blockedByMe === false);
+    check('non-member gets no summary', (await ChatService.summary(pr.id, C.id)) === null);
+  }
+
   a.disconnect(); c.disconnect();
+  if (usingMongo) await mongoose.connection.dropDatabase();
   await SocketService.close();
   server.close();
   console.log(failures ? `\n${failures} FAILED` : '\nAll checks passed');

@@ -64,3 +64,13 @@ export async function disconnectDB(): Promise<void> {
 export function isMongoConnected(): boolean {
   return isConnected;
 }
+
+/**
+ * Test helper: connects to an explicit URI (never MONGODB_URI) and flips the connected flag.
+ * Only used by scripts/chat-test.ts, which refuses any database whose name does not start with "test".
+ */
+export async function connectTestDB(uri: string): Promise<void> {
+  mongoose.set('strictQuery', false);
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000, maxPoolSize: 5 });
+  isConnected = true;
+}
