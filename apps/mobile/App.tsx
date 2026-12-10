@@ -14,6 +14,7 @@ import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LocationProvider } from './src/context/LocationContext';
 import { PingsProvider, usePings } from './src/context/PingsContext';
+import { SocketProvider } from './src/context/SocketContext';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { MyPingsScreen } from './src/screens/MyPingsScreen';
@@ -139,9 +140,11 @@ export default function App() {
     <AuthProvider>
       <LocationProvider>
         <PingsProvider>
-          <ThemeProvider>
-            <RootRouter />
-          </ThemeProvider>
+          <SocketProvider>
+            <ThemeProvider>
+              <RootRouter />
+            </ThemeProvider>
+          </SocketProvider>
         </PingsProvider>
       </LocationProvider>
     </AuthProvider>

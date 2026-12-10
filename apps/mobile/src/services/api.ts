@@ -3,6 +3,8 @@ import Constants from 'expo-constants';
 import {
   AutoMatchResult,
   ChatMessage,
+  MessagePayload,
+  MessageType,
   CreatePingDTO,
   MatchMode,
   PairRequest,
@@ -308,6 +310,64 @@ export const api = {
     } catch (err) {
       console.warn('[API] Could not send message:', err);
       return null;
+    }
+  },
+
+  /**
+   * Paged chat history: newest `limit` messages (ascending), optionally older than `before`.
+   */
+  async getMessagesPage(
+    pairRequestId: string,
+    opts: { limit?: number; before?: string } = {}
+  ): Promise<{ messages: ChatMessage[]; hasMore: boolean } | null> {
+    try {
+      const qs = new URLSearchParams();
+      qs.set('limit', String(opts.limit ?? 30));
+      if (opts.before) qs.set('before', opts.before);
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages?${qs.toString()}`, {
+        headers: authHeaders(),
+      });
+      const json = await parseJsonOrThrow<{ data?: ChatMessage[]; hasMore?: boolean }>(res);
+      return { messages: json.data || [], hasMore: Boolean(json.hasMore) };
+    } catch (err) {
+      console.warn('[API] Could not fetch message page:', err);
+      return null;
+    }
+  },
+
+  /**
+   * REST fallback for sending any message type; the same clientId makes retries idempotent.
+   * Throws on failure so callers can show "Tap to retry".
+   */
+  async sendChatMessage(
+    pairRequestId: string,
+    body: {
+      clientId: string;
+      type?: MessageType;
+      text?: string;
+      payload?: MessagePayload | null;
+      replyTo?: string | null;
+    }
+  ): Promise<ChatMessage> {
+    const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+    });
+    const json = await parseJsonOrThrow<{ data: ChatMessage }>(res);
+    return json.data;
+  },
+
+  async deleteChatMessage(pairRequestId: string, messageId: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages/${messageId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return true;
+    } catch {
+      return false;
     }
   },
 
