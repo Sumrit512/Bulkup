@@ -105,6 +105,20 @@ router.get('/my', requireAuth, async (req: AuthenticatedRequest, res: Response) 
   }
 });
 
+// PATCH /api/pings/my/match-mode — Sync user's active ping matchMode with Home Screen toggle
+router.patch('/my/match-mode', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { matchMode } = req.body || {};
+    if (matchMode !== 'manual' && matchMode !== 'auto') {
+      return res.status(400).json({ error: 'matchMode must be "manual" or "auto"' });
+    }
+    const updatedCount = await PingService.updateMatchMode(req.user!.id, matchMode);
+    return res.json({ success: true, matchMode, updatedCount });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // PATCH /api/pings/:id/cancel
 router.patch('/:id/cancel', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {

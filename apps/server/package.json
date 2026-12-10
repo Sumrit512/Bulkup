@@ -23,6 +23,7 @@
     "mongoose": "^8.8.2",
     "pino": "^10.4.0",
     "qrcode": "^1.5.4",
+    "socket.io": "^4.8.4",
     "typescript": "5.9.3"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   View,
   Text,
@@ -25,7 +25,22 @@ interface MyPingsScreenProps {
 export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat }) => {
   const { colors, isDark } = useTheme();
   const { user } = useAuth();
-  const { myPings, pairRequests, cancelPing, respondPair } = usePings();
+  const {
+    myPings,
+    pairRequests,
+    cancelPing,
+    respondPair,
+    setIsMyPingsOpen,
+    markRequestsSeen,
+  } = usePings();
+
+  useEffect(() => {
+    setIsMyPingsOpen(true);
+    markRequestsSeen();
+    return () => {
+      setIsMyPingsOpen(false);
+    };
+  }, [setIsMyPingsOpen, markRequestsSeen]);
 
   const activeMyPings = myPings.filter((p) => p.status === 'active');
 
@@ -227,6 +242,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
                         ]}
                       >
                         Chat with {partnerName}
+                        {(req.unseenMessageCount || 0) > 0 ? ` (${req.unseenMessageCount} new)` : ''}
                       </Text>
                     </TouchableOpacity>
                   </View>

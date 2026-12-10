@@ -4,12 +4,67 @@ import { PairRequestModel } from '../models/PairRequest';
 import { ChatMessageModel } from '../models/ChatMessage';
 import { PingModel } from '../models/Ping';
 import { isMongoConnected } from '../config/db';
+import { SocketService } from './socketService';
 import crypto from 'crypto';
 
-let inMemoryPairRequests: PairRequest[] = [];
+let inMemoryPairRequests: any[] = [];
 let inMemoryChatMessages: ChatMessage[] = [];
+let onPingPairedCallback: ((pingId: string) => void) | null = null;
+
+function sanitizeUserKey(userId: string): string {
+  return String(userId).replace(/[.$]/g, '_');
+}
+
+function enrichPairForUser(
+  rawDoc: any,
+  userId: string,
+  pairMessages: Array<{ senderId: string; createdAt: string | Date }>
+): PairRequest {
+  const userKey = sanitizeUserKey(userId);
+  const lastReadRaw = rawDoc.lastReadAtByUser?.[userKey] || rawDoc.lastReadAtByUser?.[userId];
+  const lastReadMs = lastReadRaw ? new Date(lastReadRaw).getTime() : 0;
+
+  let unseenMessageCount = 0;
+  let lastMessageAt: Date | string | undefined;
+  let lastMessageSenderId: string | undefined;
+
+  for (const m of pairMessages) {
+    const msgTime = new Date(m.createdAt).getTime();
+    if (!lastMessageAt || msgTime >= new Date(lastMessageAt).getTime()) {
+      lastMessageAt = m.createdAt;
+      lastMessageSenderId = m.senderId;
+    }
+    if (m.senderId !== userId && msgTime > lastReadMs) {
+      unseenMessageCount += 1;
+    }
+  }
+
+  const reqSeenRaw = rawDoc.requestSeenByUser?.[userKey] || rawDoc.requestSeenByUser?.[userId];
+  const reqSeenMs = reqSeenRaw ? new Date(reqSeenRaw).getTime() : 0;
+  const reqActivityMs = new Date(rawDoc.updatedAt || rawDoc.createdAt || 0).getTime();
+  const isSelfSentPending = rawDoc.requesterId === userId && rawDoc.status === 'pending';
+  const isRequestSeen = isSelfSentPending || reqSeenMs >= reqActivityMs;
+
+  const cleaned: any = { ...rawDoc };
+  cleaned.id = (rawDoc._id || rawDoc.id).toString();
+  cleaned.pingId = rawDoc.pingId?.toString?.() || rawDoc.pingId;
+  delete cleaned._id;
+  delete cleaned.__v;
+  delete cleaned.lastReadAtByUser;
+  delete cleaned.requestSeenByUser;
+
+  return {
+    ...cleaned,
+    unseenMessageCount,
+    isRequestSeen,
+    ...(lastMessageAt ? { lastMessageAt, lastMessageSenderId } : {}),
+  };
+}
 
 export class PairService {
+  static setOnPingPaired(cb: (pingId: string) => void) {
+    onPingPairedCallback = cb;
+  }
   /**
    * Look up a single pair request by ID (MongoDB first, then in-memory fallback)
    */
@@ -73,6 +128,8 @@ export class PairService {
 
     const isDemo = Boolean(params.isDemo || params.targetUserId.startsWith('user_'));
 
+    const now = new Date();
+    const requesterKey = sanitizeUserKey(params.requesterId);
     const pairData: any = {
       pingId: params.pingId,
       requesterId: params.requesterId,
@@ -87,7 +144,9 @@ export class PairService {
       status: 'pending' as PairRequestStatus,
       isDemo,
       message: params.message || 'Hey! Want to combine our orders and split delivery?',
-      createdAt: new Date(),
+      lastReadAtByUser: {},
+      requestSeenByUser: { [requesterKey]: now },
+      createdAt: now,
     };
 
     let createdId: string = crypto.randomUUID();
@@ -102,11 +161,14 @@ export class PairService {
       }
     }
 
-    const memoryRequest: PairRequest = {
+    const memEntry: any = {
       ...pairData,
       id: createdId,
     };
-    inMemoryPairRequests.unshift(memoryRequest);
+    inMemoryPairRequests.unshift(memEntry);
+
+    const memoryRequest = enrichPairForUser(memEntry, params.requesterId, []);
+    SocketService.emitPairEvent('pair:created', enrichPairForUser(memEntry, params.targetUserId, []));
 
     // If target is a demo seeded neighbor and caller didn't opt out, auto-accept after ~1.8s
     if (isDemo && !params.skipAutoAcceptSimulation) {
@@ -129,7 +191,7 @@ export class PairService {
   }
 
   /**
-   * Get all pair requests for a user (either sent or received)
+   * Get all pair requests for a user (either sent or received) with unseen counts
    */
   static async getUserRequests(userId: string): Promise<PairRequest[]> {
     if (isMongoConnected()) {
@@ -140,18 +202,96 @@ export class PairService {
           .sort({ createdAt: -1 })
           .lean();
 
-        return docs.map((doc: any) => ({
-          ...doc,
-          id: doc._id.toString(),
-        }));
+        const pairIds = docs.map((d: any) => d._id.toString());
+        const msgsByPair = new Map<string, Array<{ senderId: string; createdAt: Date }>>();
+
+        if (pairIds.length > 0) {
+          const allMsgs = await ChatMessageModel.find({
+            pairRequestId: { $in: pairIds },
+          })
+            .select('pairRequestId senderId createdAt')
+            .lean();
+
+          for (const m of allMsgs as any[]) {
+            const pid = String(m.pairRequestId);
+            const arr = msgsByPair.get(pid) || [];
+            arr.push({ senderId: m.senderId, createdAt: m.createdAt });
+            msgsByPair.set(pid, arr);
+          }
+        }
+
+        return docs.map((doc: any) =>
+          enrichPairForUser(doc, userId, msgsByPair.get(doc._id.toString()) || [])
+        );
       } catch (err) {
         console.error('[PairService] Error fetching pair requests from mongo:', err);
       }
     }
 
-    return inMemoryPairRequests.filter(
-      (r) => r.requesterId === userId || r.targetUserId === userId
-    );
+    return inMemoryPairRequests
+      .filter((r) => r.requesterId === userId || r.targetUserId === userId)
+      .map((r) =>
+        enrichPairForUser(
+          r,
+          userId,
+          inMemoryChatMessages.filter((m) => m.pairRequestId === r.id)
+        )
+      );
+  }
+
+  /**
+   * Mark all messages in a conversation as read/seen for this user
+   */
+  static async markChatRead(pairRequestId: string, userId: string): Promise<boolean> {
+    const existing = await this.getById(pairRequestId);
+    if (!existing) return false;
+    if (existing.requesterId !== userId && existing.targetUserId !== userId) {
+      return false;
+    }
+
+    const now = new Date();
+    const userKey = sanitizeUserKey(userId);
+
+    const memReq = inMemoryPairRequests.find((r) => r.id === pairRequestId);
+    if (memReq) {
+      memReq.lastReadAtByUser = { ...(memReq.lastReadAtByUser || {}), [userKey]: now };
+      memReq.requestSeenByUser = { ...(memReq.requestSeenByUser || {}), [userKey]: now };
+    }
+
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairRequestId)) {
+      await PairRequestModel.updateOne(
+        { _id: pairRequestId },
+        {
+          $set: {
+            [`lastReadAtByUser.${userKey}`]: now,
+            [`requestSeenByUser.${userKey}`]: now,
+          },
+        }
+      ).catch((err) => console.error('[PairService] Error marking chat read:', err));
+    }
+
+    return true;
+  }
+
+  /**
+   * Mark all pair requests as seen for this user (without marking unread chat messages read)
+   */
+  static async markAllRequestsSeen(userId: string): Promise<void> {
+    const now = new Date();
+    const userKey = sanitizeUserKey(userId);
+
+    for (const r of inMemoryPairRequests) {
+      if (r.requesterId === userId || r.targetUserId === userId) {
+        r.requestSeenByUser = { ...(r.requestSeenByUser || {}), [userKey]: now };
+      }
+    }
+
+    if (isMongoConnected()) {
+      await PairRequestModel.updateMany(
+        { $or: [{ requesterId: userId }, { targetUserId: userId }] },
+        { $set: { [`requestSeenByUser.${userKey}`]: now } }
+      ).catch((err) => console.error('[PairService] Error marking requests seen:', err));
+    }
   }
 
   /**
@@ -175,27 +315,34 @@ export class PairService {
       return null;
     }
 
+    const now = new Date();
+    const actorKey = sanitizeUserKey(actorUserId);
+
     const memReq = inMemoryPairRequests.find((r) => r.id === requestId);
     if (memReq) {
       memReq.status = status;
-      memReq.updatedAt = new Date();
+      memReq.updatedAt = now;
+      memReq.requestSeenByUser = { ...(memReq.requestSeenByUser || {}), [actorKey]: now };
     }
 
-    let result: PairRequest | null = memReq || existing;
+    let rawResult: any = memReq || existing;
 
     if (isMongoConnected() && mongoose.Types.ObjectId.isValid(requestId)) {
       try {
         const doc = await PairRequestModel.findOneAndUpdate(
           { _id: requestId },
-          { $set: { status, updatedAt: new Date() } },
+          {
+            $set: {
+              status,
+              updatedAt: now,
+              [`requestSeenByUser.${actorKey}`]: now,
+            },
+          },
           { new: true }
         ).lean();
 
         if (doc) {
-          result = {
-            ...(doc as any),
-            id: (doc as any)._id.toString(),
-          };
+          rawResult = doc;
         }
       } catch (err) {
         console.error('[PairService] Error updating pair request in mongo:', err);
@@ -203,16 +350,29 @@ export class PairService {
     }
 
     // Mark real (non-demo) pings as paired when accepted so strangers stop requesting them
-    if (
-      status === 'accepted' &&
-      !existing.isDemo &&
-      isMongoConnected() &&
-      mongoose.Types.ObjectId.isValid(existing.pingId?.toString())
-    ) {
-      await PingModel.updateOne(
-        { _id: existing.pingId, status: 'active' },
-        { $set: { status: 'paired' } }
-      ).catch(() => {});
+    if (status === 'accepted' && !existing.isDemo) {
+      const targetPingId = existing.pingId?.toString();
+      if (targetPingId && onPingPairedCallback) {
+        onPingPairedCallback(targetPingId);
+      }
+      if (isMongoConnected() && mongoose.Types.ObjectId.isValid(targetPingId || '')) {
+        await PingModel.updateOne(
+          { _id: targetPingId, status: 'active' },
+          { $set: { status: 'paired' } }
+        ).catch(() => {});
+      }
+    }
+
+    const result = enrichPairForUser(rawResult, actorUserId, []);
+    if (result) {
+      SocketService.emitPairEvent('pair:updated', result);
+      if (status === 'accepted' && !existing.isDemo) {
+        SocketService.emitPingsChanged({
+          action: 'paired',
+          pingId: existing.pingId?.toString?.(),
+          userId: existing.targetUserId,
+        });
+      }
     }
 
     return result;
@@ -254,6 +414,8 @@ export class PairService {
 
     // Simulate realistic peer reply ONLY for demo bot pairs when the real user sends a message
     const pairReq = await PairService.getById(params.pairRequestId);
+    SocketService.emitChatMessage(memoryMsg, pairReq);
+
     if (pairReq?.isDemo) {
       const peerId = pairReq.requesterId === params.senderId ? pairReq.targetUserId : pairReq.requesterId;
       const peerName =

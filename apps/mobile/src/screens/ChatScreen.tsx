@@ -17,7 +17,9 @@ import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
 import { useTheme } from '../context/ThemeContext';
 import { ChatIcon } from '../components/AppIcons';
 import { api } from '../services/api';
+import { getSocket } from '../services/socket';
 import { useAuth } from '../context/AuthContext';
+import { usePings } from '../context/PingsContext';
 
 interface ChatScreenProps {
   pairRequest: PairRequest;
@@ -34,6 +36,7 @@ const QUICK_ACTIONS = [
 export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) => {
   const { colors, isDark } = useTheme();
   const { user } = useAuth();
+  const { setActiveChatPairId, markChatSeen } = usePings();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -46,7 +49,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     : pairRequest.requesterName;
   const meta = PLATFORMS[pairRequest.platform] || PLATFORMS.blinkit;
 
-  // Initial load & Polling for real-time messages
+  // Track currently open chat so incoming messages are immediately seen & cleared from Home badge
+  useEffect(() => {
+    setActiveChatPairId(pairRequest.id);
+    markChatSeen(pairRequest.id);
+    return () => {
+      setActiveChatPairId(null);
+    };
+  }, [pairRequest.id, setActiveChatPairId, markChatSeen]);
+
+  // Initial load + instant Socket.io messages + 10s resilience sync
   useEffect(() => {
     let isMounted = true;
 
@@ -60,15 +72,52 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           return prev;
         });
         setIsLoading(false);
+        markChatSeen(pairRequest.id);
       }
     };
 
     fetchMsgs();
-    const interval = setInterval(fetchMsgs, 2000);
+
+    const socket = getSocket();
+    const handleIncomingMessage = (msg: ChatMessage) => {
+      if (msg.pairRequestId !== pairRequest.id || !isMounted) return;
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        // Replace matching optimistic temp message from the same sender
+        const filtered = prev.filter(
+          (m) =>
+            !(
+              m.id.startsWith('temp_') &&
+              m.senderId === msg.senderId &&
+              m.text === msg.text
+            )
+        );
+        return [...filtered, msg];
+      });
+      setIsLoading(false);
+    };
+
+    const handleSocketConnect = () => {
+      socket?.emit('pair:join', pairRequest.id);
+      fetchMsgs();
+    };
+
+    if (socket) {
+      socket.emit('pair:join', pairRequest.id);
+      socket.on('chat:message', handleIncomingMessage);
+      socket.on('connect', handleSocketConnect);
+    }
+
+    const interval = setInterval(fetchMsgs, 10000);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
+      if (socket) {
+        socket.emit('pair:leave', pairRequest.id);
+        socket.off('chat:message', handleIncomingMessage);
+        socket.off('connect', handleSocketConnect);
+      }
     };
   }, [pairRequest.id]);
 
@@ -101,9 +150,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
 
     const sent = await api.sendMessage(pairRequest.id, text);
     if (sent) {
-      // Replace optimistic message or re-sync
-      const latest = await api.getMessages(pairRequest.id);
-      setMessages(latest);
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === sent.id)) {
+          return prev.filter((m) => m.id !== optimisticMsg.id);
+        }
+        return prev.map((m) => (m.id === optimisticMsg.id ? sent : m));
+      });
+    } else {
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticMsg.id));
     }
 
     setIsSending(false);
@@ -198,12 +252,27 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         <View style={styles.headerCenter}>
           <View style={styles.partnerRow}>
             <Text style={[styles.partnerTitle, { color: colors.textPrimary }]}>{partnerName}</Text>
-            <View style={[styles.activeDot, { backgroundColor: colors.status.active }]} />
+            <View
+              style={[
+                styles.activeDot,
+                {
+                  backgroundColor:
+                    pairRequest.status === 'accepted'
+                      ? colors.status.active
+                      : pairRequest.status === 'pending'
+                      ? colors.status.pending
+                      : colors.status.declined,
+                },
+              ]}
+            />
           </View>
           <View style={styles.platformBadge}>
             <View style={[styles.platformDot, { backgroundColor: colors.primaryAccent }]} />
             <Text style={[styles.platformName, { color: colors.accentText }]}>
-              {meta.name} Pool Active
+              {meta.name} Pool •{' '}
+              {pairRequest.status === 'accepted'
+                ? 'Active'
+                : pairRequest.status.charAt(0).toUpperCase() + pairRequest.status.slice(1)}
             </Text>
           </View>
         </View>

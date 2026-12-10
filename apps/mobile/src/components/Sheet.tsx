@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -11,6 +11,9 @@ import {
   TextInputProps,
   KeyboardAvoidingView,
   ActivityIndicator,
+  Animated,
+  Easing,
+  PanResponder,
   Platform as RNPlatform,
 } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
@@ -27,8 +30,11 @@ interface SheetProps {
   children: React.ReactNode;
 }
 
+const INITIAL_SLIDE_OFFSET = 520;
+const USE_NATIVE_DRIVER = RNPlatform.OS !== 'web';
+
 /**
- * Shared bottom sheet: radius 16 top corners, drag handle, header with title left and close right,
+ * Shared bottom sheet: radius 16 top corners, interactive drag handle, header with title left and close right,
  * 16 padding, optional sticky footer.
  */
 export const Sheet: React.FC<SheetProps> = ({
@@ -41,24 +47,175 @@ export const Sheet: React.FC<SheetProps> = ({
   children,
 }) => {
   const { colors } = useTheme();
+  const [isDragging, setIsDragging] = useState(false);
+
+  const translateY = useRef(new Animated.Value(INITIAL_SLIDE_OFFSET)).current;
+  const backdropAnim = useRef(new Animated.Value(0)).current;
+  const sheetHeightRef = useRef(0);
+  const isClosingRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const dragBackdropFactor = useRef(
+    translateY.interpolate({
+      inputRange: [0, 340],
+      outputRange: [1, 0],
+      extrapolate: 'clamp',
+    })
+  ).current;
+
+  const effectiveBackdropOpacity = useRef(
+    Animated.multiply(backdropAnim, dragBackdropFactor)
+  ).current;
+
+  useEffect(() => {
+    if (visible) {
+      isClosingRef.current = false;
+      setIsDragging(false);
+      translateY.stopAnimation();
+      backdropAnim.stopAnimation();
+      translateY.setValue(Math.max(sheetHeightRef.current, INITIAL_SLIDE_OFFSET));
+      backdropAnim.setValue(0);
+
+      Animated.parallel([
+        Animated.spring(translateY, {
+          toValue: 0,
+          useNativeDriver: USE_NATIVE_DRIVER,
+          damping: 26,
+          stiffness: 280,
+          mass: 0.9,
+        }),
+        Animated.timing(backdropAnim, {
+          toValue: 1,
+          duration: 200,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ]).start();
+    } else {
+      isClosingRef.current = false;
+      setIsDragging(false);
+      translateY.setValue(INITIAL_SLIDE_OFFSET);
+      backdropAnim.setValue(0);
+    }
+  }, [visible, translateY, backdropAnim]);
+
+  const animateClose = () => {
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
+    setIsDragging(false);
+    translateY.stopAnimation();
+    backdropAnim.stopAnimation();
+
+    const dismissTarget = Math.max(sheetHeightRef.current + 40, INITIAL_SLIDE_OFFSET);
+
+    Animated.parallel([
+      Animated.timing(translateY, {
+        toValue: dismissTarget,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(backdropAnim, {
+        toValue: 0,
+        duration: 180,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+    ]).start(({ finished }) => {
+      if (finished) {
+        onCloseRef.current();
+      } else {
+        isClosingRef.current = false;
+      }
+    });
+  };
+
+  const animateCloseRef = useRef(animateClose);
+  animateCloseRef.current = animateClose;
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => !isClosingRef.current,
+      onMoveShouldSetPanResponder: (_, gestureState) =>
+        !isClosingRef.current && Math.abs(gestureState.dy) > 2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        translateY.stopAnimation();
+        setIsDragging(true);
+      },
+      onPanResponderMove: (_, gestureState) => {
+        const nextY = Math.max(0, gestureState.dy);
+        translateY.setValue(nextY);
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        setIsDragging(false);
+        const dy = Math.max(0, gestureState.dy);
+        const vy = gestureState.vy;
+        const height = sheetHeightRef.current || 360;
+        const dismissThreshold = Math.min(120, height * 0.28);
+
+        if ((dy > dismissThreshold && vy >= -0.3) || (vy > 0.6 && dy > 24)) {
+          animateCloseRef.current();
+        } else {
+          Animated.spring(translateY, {
+            toValue: 0,
+            useNativeDriver: USE_NATIVE_DRIVER,
+            damping: 22,
+            stiffness: 280,
+            mass: 0.8,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        setIsDragging(false);
+        Animated.spring(translateY, {
+          toValue: 0,
+          useNativeDriver: USE_NATIVE_DRIVER,
+          damping: 22,
+          stiffness: 280,
+          mass: 0.8,
+        }).start();
+      },
+    })
+  ).current;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="none" transparent onRequestClose={animateClose}>
       <KeyboardAvoidingView
         behavior={RNPlatform.OS === 'ios' ? 'padding' : undefined}
         style={styles.overlay}
       >
-        <TouchableWithoutFeedback onPress={onClose}>
-          <View style={StyleSheet.absoluteFill} />
+        <TouchableWithoutFeedback onPress={animateClose}>
+          <Animated.View
+            style={[StyleSheet.absoluteFill, styles.scrim, { opacity: effectiveBackdropOpacity }]}
+          />
         </TouchableWithoutFeedback>
 
-        <View
+        <Animated.View
+          onLayout={(e) => {
+            sheetHeightRef.current = e.nativeEvent.layout.height;
+          }}
           style={[
             styles.sheet,
             { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
+            { transform: [{ translateY }] },
           ]}
         >
-          <View style={[styles.handle, { backgroundColor: colors.surfaceBorder }]} />
+          <View
+            {...panResponder.panHandlers}
+            style={styles.handleHitArea}
+            hitSlop={{ top: 14, bottom: 8 }}
+            accessibilityLabel="Drag down to close"
+          >
+            <View
+              style={[
+                styles.handle,
+                {
+                  backgroundColor: isDragging ? colors.primaryAccent : colors.surfaceBorder,
+                  width: isDragging ? 48 : 40,
+                },
+              ]}
+            />
+          </View>
 
           <View style={styles.header}>
             <View style={styles.headerText}>
@@ -78,7 +235,7 @@ export const Sheet: React.FC<SheetProps> = ({
               ) : null}
             </View>
             <TouchableOpacity
-              onPress={onClose}
+              onPress={animateClose}
               style={styles.closeBtn}
               activeOpacity={0.7}
               accessibilityLabel="Close"
@@ -99,7 +256,7 @@ export const Sheet: React.FC<SheetProps> = ({
           </ScrollView>
 
           {footer ? <View style={styles.footer}>{footer}</View> : null}
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -177,8 +334,10 @@ export const PrimaryButton: React.FC<{
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: SCRIM,
     justifyContent: 'flex-end',
+  },
+  scrim: {
+    backgroundColor: SCRIM,
   },
   sheet: {
     borderTopLeftRadius: R.lg,
@@ -189,13 +348,17 @@ const styles = StyleSheet.create({
     paddingBottom: SP.lg,
     maxHeight: '88%',
   },
+  handleHitArea: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: SP.sm + 2,
+    paddingBottom: SP.md,
+  },
   handle: {
-    width: 36,
+    width: 40,
     height: 4,
     borderRadius: 2,
-    alignSelf: 'center',
-    marginTop: SP.sm,
-    marginBottom: SP.xs,
   },
   header: {
     flexDirection: 'row',

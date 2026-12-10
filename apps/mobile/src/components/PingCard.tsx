@@ -56,8 +56,20 @@ export const PingCard: React.FC<PingCardProps> = ({
           </Text>
         </View>
 
-        {/* Shortage pill if user provided shortage amount */}
-        {ping.cartShortageAmount && ping.cartShortageAmount > 0 ? (
+        {/* Cart amount pill */}
+        {ping.currentCartAmount && ping.currentCartAmount > 0 ? (
+          <View
+            style={[
+              styles.shortageBox,
+              { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder },
+            ]}
+          >
+            <Text style={[styles.shortageLabel, { color: colors.textMuted }]}>Cart</Text>
+            <Text style={[styles.shortageValue, { color: colors.accentText }]}>
+              ₹{ping.currentCartAmount}
+            </Text>
+          </View>
+        ) : ping.cartShortageAmount && ping.cartShortageAmount > 0 ? (
           <View
             style={[
               styles.shortageBox,

@@ -1,13 +1,29 @@
 import mongoose from 'mongoose';
-import { Ping, Platform, CreatePingDTO, QueryNearbyPingsDTO, PairRequest } from '@bulkup/shared';
+import {
+  AutoMatchResult,
+  CreatePingDTO,
+  MatchMode,
+  PairRequest,
+  Ping,
+  Platform,
+  QueryNearbyPingsDTO,
+} from '@bulkup/shared';
 import { PingModel } from '../models/Ping';
 import { isMongoConnected } from '../config/db';
 import { calculateDistanceMeters, generateOffsetCoord } from '../utils/geo';
 import { PairService } from './pairService';
+import { SocketService } from './socketService';
 import crypto from 'crypto';
 
 // In-memory store fallback for zero-configuration instant development
 let inMemoryPings: Ping[] = [];
+
+PairService.setOnPingPaired((pingId) => {
+  const memPing = inMemoryPings.find((p) => p.id === pingId);
+  if (memPing && memPing.status === 'active') {
+    memPing.status = 'paired';
+  }
+});
 
 export class PingService {
   /**
@@ -137,7 +153,8 @@ export class PingService {
     userName: string,
     dto: CreatePingDTO,
     userAvatar?: string,
-    isDemo = false
+    isDemo = false,
+    suppressEmit = false
   ): Promise<Ping> {
     const durationMins = dto.durationMinutes || 45;
     const expiresAt = new Date(Date.now() + durationMins * 60 * 1000);
@@ -197,16 +214,22 @@ export class PingService {
           await PingService.autoMatch({
             userId,
             userName,
+            userAvatar,
             latitude: dto.latitude,
             longitude: dto.longitude,
             radiusMeters: clampedRadius,
             platform: dto.platform,
             cartShortageAmount: dto.cartShortageAmount,
+            currentCartAmount: dto.currentCartAmount,
           });
         } catch (err) {
           console.warn('[PingService] Auto-match error on create:', err);
         }
       }, 600);
+    }
+
+    if (!suppressEmit) {
+      SocketService.emitPingsChanged({ action: 'created', pingId: createdPing.id, userId });
     }
 
     return createdPing;
@@ -224,8 +247,27 @@ export class PingService {
     radiusMeters?: number;
     platform?: Platform;
     cartShortageAmount?: number;
-  }): Promise<{ matched: boolean; pairRequest?: PairRequest; candidate?: Ping; message: string }> {
-    const { userId, userName, userAvatar, latitude, longitude, radiusMeters = 500, platform } = params;
+    currentCartAmount?: number;
+  }): Promise<AutoMatchResult> {
+    const {
+      userId,
+      userName,
+      userAvatar,
+      latitude,
+      longitude,
+      radiusMeters = 500,
+      platform,
+    } = params;
+
+    // Look up requester's own active cart amount if not explicitly supplied
+    let requesterCartAmount = params.currentCartAmount;
+    if (requesterCartAmount === undefined) {
+      const ownPings = await PingService.getByUserId(userId);
+      const activeOwn = ownPings.find(
+        (p) => p.status === 'active' && (!platform || p.platform === platform)
+      );
+      requesterCartAmount = activeOwn?.currentCartAmount || 0;
+    }
 
     // 1. Find nearby active pings (excluding user's own)
     const nearby = await PingService.findNearby({
@@ -256,6 +298,8 @@ export class PingService {
     // 3. Select best candidate (closest compatible neighbor within range)
     const bestMatch = candidates[0];
     const shouldInstantAccept = Boolean(bestMatch.isDemo || bestMatch.matchMode === 'auto');
+    const distMeters = Math.round(bestMatch.distanceMeters || 0);
+    const candidateCartAmount = bestMatch.currentCartAmount || 0;
 
     // 4. Create pair request
     const pair = await PairService.requestPair({
@@ -273,16 +317,23 @@ export class PingService {
     });
 
     if (!shouldInstantAccept) {
-      return {
+      const pendingResult: AutoMatchResult = {
         matched: false,
         pairRequest: pair,
         candidate: bestMatch,
+        partnerName: bestMatch.userName,
+        distanceMeters: distMeters,
+        cartAmount: candidateCartAmount,
+        platform: bestMatch.platform,
         message: `Sent a pair request to ${bestMatch.userName} on ${bestMatch.platform.toUpperCase()}! Waiting for them to accept.`,
       };
+      SocketService.emitAutoMatchFound(userId, pendingResult);
+      return pendingResult;
     }
 
     // 5. Instantly mark as accepted (target neighbor has Auto-Match enabled or is a demo bot)
     const accepted = await PairService.updateStatus(pair.id, bestMatch.userId, 'accepted');
+    const finalPair = accepted || pair;
 
     // 6. Post introductory greeting in the newly opened chat channel
     await PairService.sendMessage({
@@ -292,12 +343,91 @@ export class PingService {
       text: `Hey ${userName}! ⚡ We just auto-matched on ${bestMatch.platform.toUpperCase()}! What items would you like to add to reach the free delivery threshold? 🛒`,
     });
 
-    return {
+    const requesterResult: AutoMatchResult = {
       matched: true,
-      pairRequest: accepted || pair,
+      pairRequest: finalPair,
       candidate: bestMatch,
+      partnerName: bestMatch.userName,
+      distanceMeters: distMeters,
+      cartAmount: candidateCartAmount,
+      platform: bestMatch.platform,
       message: `🎉 Auto-matched with ${bestMatch.userName} on ${bestMatch.platform.toUpperCase()}!`,
     };
+
+    SocketService.emitAutoMatchFound(userId, requesterResult);
+
+    if (!bestMatch.isDemo && bestMatch.userId !== userId) {
+      SocketService.emitAutoMatchFound(bestMatch.userId, {
+        matched: true,
+        pairRequest: finalPair,
+        partnerName: userName,
+        distanceMeters: distMeters,
+        cartAmount: requesterCartAmount || 0,
+        platform: bestMatch.platform,
+        message: `🎉 Auto-matched with ${userName} on ${bestMatch.platform.toUpperCase()}!`,
+      });
+    }
+
+    return requesterResult;
+  }
+
+  /**
+   * Keep the user's active ping matchMode in sync with Home Screen toggle
+   */
+  static async updateMatchMode(userId: string, matchMode: MatchMode): Promise<number> {
+    let modified = 0;
+    const now = new Date();
+
+    if (isMongoConnected()) {
+      try {
+        const res = await PingModel.updateMany(
+          { userId, status: 'active', expiresAt: { $gt: now } },
+          { $set: { matchMode } }
+        );
+        modified = res.modifiedCount || 0;
+      } catch (err) {
+        console.error('[PingService] Error updating matchMode in mongo:', err);
+      }
+    }
+
+    for (const p of inMemoryPings) {
+      if (p.userId === userId && p.status === 'active' && new Date(p.expiresAt) > now) {
+        if (p.matchMode !== matchMode) {
+          p.matchMode = matchMode;
+          modified += 1;
+        }
+      }
+    }
+
+    SocketService.emitPingsChanged({ action: 'match_mode_updated', userId });
+
+    // If switched to 'auto' while the user already has an active ping, scan for eligible matches right away
+    if (matchMode === 'auto') {
+      const userPings = await PingService.getByUserId(userId);
+      const activePing = userPings.find(
+        (p) => p.status === 'active' && new Date(p.expiresAt) > now && p.location?.coordinates?.length === 2
+      );
+      if (activePing && activePing.userName?.trim().length >= 2) {
+        setTimeout(async () => {
+          try {
+            await PingService.autoMatch({
+              userId,
+              userName: activePing.userName,
+              userAvatar: activePing.userAvatar,
+              latitude: activePing.location.coordinates[1],
+              longitude: activePing.location.coordinates[0],
+              radiusMeters: activePing.searchRadiusMeters,
+              platform: activePing.platform,
+              currentCartAmount: activePing.currentCartAmount,
+            });
+          } catch (err) {
+            console.warn('[PingService] Auto-match on toggle error:', err);
+          }
+        }, 250);
+      }
+    }
+
+    return modified;
   }
 
   /**
@@ -310,7 +440,11 @@ export class PingService {
           { _id: pingId, userId },
           { $set: { status: 'cancelled' } }
         );
-        return res.modifiedCount > 0;
+        if (res.modifiedCount > 0) {
+          SocketService.emitPingsChanged({ action: 'cancelled', pingId, userId });
+          return true;
+        }
+        return false;
       } catch (err) {
         console.error('[PingService] Error updating ping in mongo:', err);
       }
@@ -319,6 +453,7 @@ export class PingService {
     const ping = inMemoryPings.find((p) => p.id === pingId && p.userId === userId);
     if (ping) {
       ping.status = 'cancelled';
+      SocketService.emitPingsChanged({ action: 'cancelled', pingId, userId });
       return true;
     }
     return false;
@@ -423,11 +558,13 @@ export class PingService {
           durationMinutes: 60,
         },
         undefined,
+        true,
         true
       );
       created.push(ping);
     }
 
+    SocketService.emitPingsChanged({ action: 'seeded' });
     return created;
   }
 }

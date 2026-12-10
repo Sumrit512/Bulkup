@@ -10,7 +10,6 @@ import {
   SafeAreaView,
   StatusBar,
   Platform as RNPlatform,
-  Alert,
 } from 'react-native';
 import { Ping, APP_CONFIG, PairRequest, PLATFORMS } from '@bulkup/shared';
 import { RADIUS, SPACING } from '../theme/colors';
@@ -28,6 +27,7 @@ import { FreeMapView } from '../components/FreeMapView';
 import { LocationPickerModal } from '../components/LocationPickerModal';
 import { SettingsModal } from '../components/SettingsModal';
 import { ProfileModal } from '../components/ProfileModal';
+import { AutoMatchResultModal } from '../components/AutoMatchResultModal';
 import { SettingsIcon, ChatIcon, LightningIcon } from '../components/AppIcons';
 import { useAuth } from '../context/AuthContext';
 
@@ -51,9 +51,12 @@ export const HomeScreen: React.FC<{
     isLoading,
     createPing,
     requestPair,
-    triggerAutoMatch,
     seedDemo,
     pairRequests,
+    unseenCount,
+    isLiveConnected,
+    autoMatchResult,
+    dismissAutoMatchResult,
   } = usePings();
 
   const [viewMode, setViewMode] = useState<'radar' | 'map'>('radar');
@@ -62,12 +65,11 @@ export const HomeScreen: React.FC<{
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
   const [profileRequireMsg, setProfileRequireMsg] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<'create' | 'autoMatch' | { type: 'pair'; ping: Ping } | null>(null);
+  const [pendingAction, setPendingAction] = useState<'create' | { type: 'pair'; ping: Ping } | null>(null);
   const [selectedPingForPair, setSelectedPingForPair] = useState<Ping | null>(null);
-  const [isAutoMatching, setIsAutoMatching] = useState(false);
 
   const runOrRequireName = (
-    action: 'create' | 'autoMatch' | { type: 'pair'; ping: Ping },
+    action: 'create' | { type: 'pair'; ping: Ping },
     exec: () => void
   ) => {
     if (!hasName) {
@@ -81,46 +83,13 @@ export const HomeScreen: React.FC<{
     exec();
   };
 
-  const handleRunAutoMatch = async () => {
-    setIsAutoMatching(true);
-    try {
-      const result = await triggerAutoMatch();
-      if (result.matched && result.pairRequest) {
-        Alert.alert(
-          '⚡ Instant Match Found!',
-          result.message || 'You have been paired! Starting your chat now.',
-          [
-            {
-              text: 'Open Chat',
-              onPress: () => {
-                if (onOpenChat && result.pairRequest) {
-                  onOpenChat(result.pairRequest);
-                }
-              },
-            },
-            { text: 'Later', style: 'cancel' },
-          ]
-        );
-      } else {
-        Alert.alert(
-          'No Match Found Yet',
-          result.message || 'No carts found nearby. Try increasing the search radius or seeding demo pings!'
-        );
-      }
-    } catch (err: any) {
-      Alert.alert('Auto-Match Error', err.message || 'Failed to auto-match');
-    } finally {
-      setIsAutoMatching(false);
-    }
-  };
-
   // Group counts by platform
   const countsByPlatform: Record<string, number> = {};
   pings.forEach((p) => {
     countsByPlatform[p.platform] = (countsByPlatform[p.platform] || 0) + 1;
   });
 
-  const pendingRequestsCount = pairRequests.filter((r) => r.status === 'pending').length;
+  const hasUnreadOnBanner = (pair: PairRequest) => (pair.unseenMessageCount || 0) > 0;
 
   return (
     <SafeAreaView
@@ -142,8 +111,20 @@ export const HomeScreen: React.FC<{
               {APP_CONFIG.appName}
             </Text>
             <View style={[styles.livePill, { backgroundColor: colors.sageSurface }]}>
-              <View style={[styles.livePillDot, { backgroundColor: colors.status.active }]} />
-              <Text style={[styles.livePillText, { color: colors.status.active }]}>LIVE</Text>
+              <View
+                style={[
+                  styles.livePillDot,
+                  { backgroundColor: isLiveConnected ? colors.status.active : colors.status.pending },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.livePillText,
+                  { color: isLiveConnected ? colors.status.active : colors.status.pending },
+                ]}
+              >
+                {isLiveConnected ? 'LIVE' : 'SYNC'}
+              </Text>
             </View>
           </View>
           <TouchableOpacity
@@ -293,53 +274,6 @@ export const HomeScreen: React.FC<{
           </TouchableOpacity>
         </View>
 
-        {/* Auto-Match Engine Active Banner / Action */}
-        {matchMode === 'auto' && (
-          <View
-            style={[
-              styles.autoMatchEngineCard,
-              { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder },
-            ]}
-          >
-            <View style={styles.autoMatchEngineHeader}>
-              <View
-                style={[
-                  styles.autoMatchIconWrap,
-                  { backgroundColor: colors.surface },
-                ]}
-              >
-                <LightningIcon size={18} color={isDark ? colors.textPrimary : colors.accentText} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.autoMatchTitle, { color: colors.textPrimary }]}>
-                  ⚡ Auto-Match Engine Active
-                </Text>
-                <Text style={[styles.autoMatchSubtitle, { color: colors.textSecondary }]}>
-                  Automatically scans & pairs with the nearest cart on {selectedPlatform ? selectedPlatform.toUpperCase() : 'any app'} within {radiusMeters}m
-                </Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.autoMatchScanBtn, { backgroundColor: colors.primaryAccent }]}
-              onPress={() => runOrRequireName('autoMatch', handleRunAutoMatch)}
-              activeOpacity={0.85}
-              disabled={isAutoMatching}
-            >
-              {isAutoMatching ? (
-                <ActivityIndicator size="small" color={colors.buttonText} />
-              ) : (
-                <>
-                  <LightningIcon size={14} color={colors.buttonText} />
-                  <Text style={[styles.autoMatchScanBtnText, { color: colors.buttonText }]}>
-                    Scan & Auto-Match Now
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-        )}
-
         {/* Active Paired Order Banner (Quick 1-tap Chat Access) */}
         {pairRequests
           .filter((r) => r.status === 'accepted')
@@ -367,13 +301,16 @@ export const HomeScreen: React.FC<{
                       Paired with {partner}
                     </Text>
                     <Text style={[styles.chatBannerSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                      {meta.name} cart combined • Tap to chat
+                      {meta.name} cart combined •{' '}
+                      {hasUnreadOnBanner(pair)
+                        ? `${pair.unseenMessageCount} unseen message${pair.unseenMessageCount === 1 ? '' : 's'}`
+                        : 'Tap to chat'}
                     </Text>
                   </View>
                 </View>
                 <View style={[styles.chatBtnPill, { backgroundColor: colors.primaryAccent }]}>
                   <Text style={[styles.chatBtnPillText, { color: colors.buttonText }]}>
-                    Chat ➤
+                    {hasUnreadOnBanner(pair) ? `Chat (${pair.unseenMessageCount}) ➤` : 'Chat ➤'}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -533,10 +470,10 @@ export const HomeScreen: React.FC<{
           activeOpacity={0.8}
         >
           <ChatIcon size={20} color={isDark ? colors.textPrimary : colors.accentText} />
-          {pairRequests.length > 0 && (
+          {unseenCount > 0 && (
             <View style={[styles.dockBadge, { backgroundColor: colors.primaryAccent }]}>
               <Text style={[styles.dockBadgeText, { color: colors.buttonText }]}>
-                {pairRequests.length}
+                {unseenCount > 99 ? '99+' : unseenCount}
               </Text>
             </View>
           )}
@@ -549,6 +486,7 @@ export const HomeScreen: React.FC<{
         onClose={() => setCreateModalVisible(false)}
         onSubmit={createPing}
         initialRadius={radiusMeters}
+        initialMatchMode={matchMode}
       />
 
       {/* Modal: Request Pair */}
@@ -584,6 +522,18 @@ export const HomeScreen: React.FC<{
         }}
       />
 
+      {/* Modal: Auto-Match Eligible Result Popup (User Name | Distance | Cart Amount) */}
+      <AutoMatchResultModal
+        result={autoMatchResult}
+        onClose={dismissAutoMatchResult}
+        onOpenChat={(pair) => {
+          if (onOpenChat) {
+            onOpenChat(pair);
+          }
+        }}
+        onViewActivity={onNavigateToMyPings}
+      />
+
       {/* Modal: Complete / Edit Profile */}
       <ProfileModal
         visible={profileModalVisible}
@@ -599,8 +549,6 @@ export const HomeScreen: React.FC<{
           setPendingAction(null);
           if (action === 'create') {
             setCreateModalVisible(true);
-          } else if (action === 'autoMatch') {
-            handleRunAutoMatch();
           } else if (action && typeof action === 'object' && action.type === 'pair') {
             setSelectedPingForPair(action.ping);
           }
@@ -900,45 +848,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.2,
   },
-  autoMatchEngineCard: {
-    marginHorizontal: SPACING.md,
-    marginTop: 8,
-    marginBottom: 6,
-    padding: SPACING.md,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1.5,
-    gap: 12,
-  },
-  autoMatchEngineHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  autoMatchIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  autoMatchTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 0.2,
-  },
-  autoMatchSubtitle: {
-    fontSize: 11,
-    lineHeight: 15,
-    marginTop: 2,
-  },
-  autoMatchScanBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: RADIUS.md,
-  },
   namePromptBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -958,10 +867,6 @@ const styles = StyleSheet.create({
   },
   namePromptCta: {
     fontSize: 12,
-    fontWeight: '800',
-  },
-  autoMatchScanBtnText: {
-    fontSize: 13,
     fontWeight: '800',
   },
 });

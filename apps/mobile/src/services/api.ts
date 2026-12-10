@@ -1,8 +1,10 @@
 import { Platform as RNPlatform } from 'react-native';
 import Constants from 'expo-constants';
 import {
+  AutoMatchResult,
   ChatMessage,
   CreatePingDTO,
+  MatchMode,
   PairRequest,
   PairRequestStatus,
   Ping,
@@ -310,6 +312,40 @@ export const api = {
   },
 
   /**
+   * Mark all messages in a conversation as read/seen
+   */
+  async markChatRead(pairRequestId: string): Promise<boolean> {
+    if (!authToken) return false;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/read`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+      });
+      const json = await parseJsonOrThrow<{ success: boolean }>(res);
+      return !!json.success;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Mark pair requests list as seen
+   */
+  async markRequestsSeen(): Promise<boolean> {
+    if (!authToken) return false;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/seen-requests`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+      });
+      const json = await parseJsonOrThrow<{ success: boolean }>(res);
+      return !!json.success;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
    * Automatically pair with the nearest compatible cart (requires user profile name)
    */
   async autoMatch(params: {
@@ -317,18 +353,32 @@ export const api = {
     longitude: number;
     radiusMeters: number;
     platform?: Platform;
-  }): Promise<{ matched: boolean; pairRequest?: PairRequest; candidate?: Ping; message: string }> {
+  }): Promise<AutoMatchResult> {
     const res = await fetch(`${API_BASE_URL}/api/pings/auto-match`, {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(params),
     });
-    return parseJsonOrThrow<{
-      matched: boolean;
-      pairRequest?: PairRequest;
-      candidate?: Ping;
-      message: string;
-    }>(res);
+    return parseJsonOrThrow<AutoMatchResult>(res);
+  },
+
+  /**
+   * Sync the user's active ping matchMode with Home Screen toggle
+   */
+  async updateMyMatchMode(matchMode: MatchMode): Promise<boolean> {
+    if (!authToken) return false;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pings/my/match-mode`, {
+        method: 'PATCH',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ matchMode }),
+      });
+      const json = await parseJsonOrThrow<{ success: boolean }>(res);
+      return !!json.success;
+    } catch (err) {
+      console.warn('[API] Could not update active ping matchMode:', err);
+      return false;
+    }
   },
 
   /**

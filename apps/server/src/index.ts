@@ -1,3 +1,4 @@
+import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -8,6 +9,8 @@ import whatsappRoutes from './routes/whatsappRoutes';
 import pingRoutes from './routes/pingRoutes';
 import pairRoutes from './routes/pairRoutes';
 import { WhatsAppService } from './services/whatsappService';
+import { SocketService } from './services/socketService';
+import { PairService } from './services/pairService';
 import { APP_CONFIG } from '@bulkup/shared';
 
 dotenv.config();
@@ -65,7 +68,16 @@ app.use('/api/pairs', pairRoutes);
 // Start Server
 async function start() {
   await connectDB();
-  const server = app.listen(PORT, () => {
+  const httpServer = http.createServer(app);
+  SocketService.init(httpServer, {
+    canAccessPair: async (pairId, userId) => {
+      const pair = await PairService.getById(pairId);
+      if (!pair) return false;
+      return pair.requesterId === userId || pair.targetUserId === userId;
+    },
+  });
+
+  const server = httpServer.listen(PORT, () => {
     console.log(`\n🚀 [${APP_CONFIG.appName} Backend] running on http://localhost:${PORT}`);
     console.log(`📍 Geospatial endpoints ready: /api/pings/nearby`);
     console.log(`🤝 Pair matching endpoints ready: /api/pairs/request`);
@@ -79,6 +91,7 @@ async function start() {
 
   const shutdown = async (signal: string) => {
     console.log(`\n[${signal}] Shutting down gracefully...`);
+    await SocketService.close();
     await WhatsAppService.stop();
     server.close(async () => {
       await disconnectDB();

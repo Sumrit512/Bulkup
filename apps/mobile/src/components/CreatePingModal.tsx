@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Platform, PLATFORMS, MatchMode } from '@bulkup/shared';
 import { MIN_TOUCH, R, SP, TYPE } from '../theme/spacing';
@@ -11,38 +11,43 @@ interface CreatePingModalProps {
   onClose: () => void;
   onSubmit: (data: {
     platform: Platform;
-    cartShortageAmount?: number;
     currentCartAmount?: number;
     note?: string;
     durationMinutes?: number;
     matchMode?: MatchMode;
   }) => Promise<boolean>;
   initialRadius: number;
+  initialMatchMode: MatchMode;
 }
 
 export const CreatePingModal: React.FC<CreatePingModalProps> = ({
   visible,
   onClose,
   onSubmit,
+  initialMatchMode,
 }) => {
   const { colors } = useTheme();
   const [platform, setPlatform] = useState<Platform>('blinkit');
-  const [cartShortage, setCartShortage] = useState<string>('80');
   const [currentCart, setCurrentCart] = useState<string>('120');
   const [note, setNote] = useState<string>('');
-  const [matchMode, setMatchMode] = useState<MatchMode>('manual');
+  const [matchMode, setMatchMode] = useState<MatchMode>(initialMatchMode);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Sync modal default mode with Home Screen mode whenever opened
+  useEffect(() => {
+    if (visible) {
+      setMatchMode(initialMatchMode);
+    }
+  }, [visible, initialMatchMode]);
 
   const platforms: Platform[] = ['blinkit', 'zepto', 'zomato'];
 
   const handleSubmit = async () => {
     setIsSubmitting(true);
-    const shortageNum = parseFloat(cartShortage) || undefined;
     const currentNum = parseFloat(currentCart) || undefined;
 
     const ok = await onSubmit({
       platform,
-      cartShortageAmount: shortageNum,
       currentCartAmount: currentNum,
       note: note.trim() || undefined,
       matchMode,
@@ -105,28 +110,14 @@ export const CreatePingModal: React.FC<CreatePingModalProps> = ({
         })}
       </View>
 
-      {/* Step 2: Cart Values */}
-      <SheetLabel>2. Cart details (optional)</SheetLabel>
-      <View style={styles.inputsRow}>
-        <View style={styles.inputCol}>
-          <Text style={[styles.inputHint, { color: colors.textSecondary }]}>Short of (₹)</Text>
-          <SheetInput
-            value={cartShortage}
-            onChangeText={setCartShortage}
-            placeholder="e.g. 80"
-            keyboardType="numeric"
-          />
-        </View>
-        <View style={styles.inputCol}>
-          <Text style={[styles.inputHint, { color: colors.textSecondary }]}>Current cart (₹)</Text>
-          <SheetInput
-            value={currentCart}
-            onChangeText={setCurrentCart}
-            placeholder="e.g. 120"
-            keyboardType="numeric"
-          />
-        </View>
-      </View>
+      {/* Step 2: Cart Amount */}
+      <SheetLabel>2. Cart amount (₹)</SheetLabel>
+      <SheetInput
+        value={currentCart}
+        onChangeText={setCurrentCart}
+        placeholder="e.g. 120"
+        keyboardType="numeric"
+      />
 
       {/* Step 3: Note / Landmark */}
       <SheetLabel>3. Quick note / landmark</SheetLabel>
@@ -160,7 +151,7 @@ export const CreatePingModal: React.FC<CreatePingModalProps> = ({
             🤝 Manual
           </Text>
           <Text style={[styles.optionDesc, { color: colors.textMuted }]}>
-            Browse & choose who to pair with
+            Browse &amp; choose who to pair with
           </Text>
         </TouchableOpacity>
 
@@ -221,17 +212,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: SP.xs,
-  },
-  inputsRow: {
-    flexDirection: 'row',
-    gap: SP.md,
-  },
-  inputCol: {
-    flex: 1,
-  },
-  inputHint: {
-    ...TYPE.caption,
-    marginBottom: SP.xs,
   },
   noteInput: {
     minHeight: 64,

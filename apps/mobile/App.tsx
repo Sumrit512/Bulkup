@@ -1,27 +1,54 @@
-import React, { useState } from 'react';
-import { View, StyleSheet, ActivityIndicator } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ActivityIndicator,
+  TouchableOpacity,
+  Platform as RNPlatform,
+  StatusBar as RNStatusBar,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { PairRequest } from '@bulkup/shared';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LocationProvider } from './src/context/LocationContext';
-import { PingsProvider } from './src/context/PingsContext';
+import { PingsProvider, usePings } from './src/context/PingsContext';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { MyPingsScreen } from './src/screens/MyPingsScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
+import { R, SP, TYPE, cardStyle } from './src/theme/spacing';
 
 function MainApp() {
   const { colors, isDark } = useTheme();
+  const { pairRequests, liveBanner, dismissLiveBanner } = usePings();
   const [currentScreen, setCurrentScreen] = useState<'home' | 'myPings' | 'chat'>('home');
   const [activeChatPair, setActiveChatPair] = useState<PairRequest | null>(null);
   const [returnScreen, setReturnScreen] = useState<'home' | 'myPings'>('home');
+
+  // Auto-dismiss live notification toast after 6 seconds
+  useEffect(() => {
+    if (!liveBanner) return;
+    const t = setTimeout(() => dismissLiveBanner(), 6000);
+    return () => clearTimeout(t);
+  }, [liveBanner?.id, dismissLiveBanner]);
 
   const handleOpenChat = (pair: PairRequest, fromScreen: 'home' | 'myPings' = 'home') => {
     setActiveChatPair(pair);
     setReturnScreen(fromScreen);
     setCurrentScreen('chat');
   };
+
+  // Keep active chat header/status synced live whenever pairRequests updates via Socket.io
+  const liveChatPair = activeChatPair
+    ? pairRequests.find((r) => r.id === activeChatPair.id) || activeChatPair
+    : null;
+
+  const isViewingSameChat =
+    currentScreen === 'chat' &&
+    liveBanner &&
+    liveChatPair?.id === liveBanner.pairRequest.id;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -38,11 +65,50 @@ function MainApp() {
           onOpenChat={(pair) => handleOpenChat(pair, 'myPings')}
         />
       )}
-      {currentScreen === 'chat' && activeChatPair && (
+      {currentScreen === 'chat' && liveChatPair && (
         <ChatScreen
-          pairRequest={activeChatPair}
+          pairRequest={liveChatPair}
           onBack={() => setCurrentScreen(returnScreen)}
         />
+      )}
+
+      {/* Real-time Floating Notification Toast */}
+      {liveBanner && !isViewingSameChat && (
+        <View style={styles.toastWrapper} pointerEvents="box-none">
+          <TouchableOpacity
+            style={[
+              styles.toastCard,
+              cardStyle(colors),
+              { borderColor: colors.primaryAccent, borderWidth: 1.5 },
+            ]}
+            activeOpacity={0.9}
+            onPress={() => {
+              const target = liveBanner.targetScreen;
+              const pair = liveBanner.pairRequest;
+              dismissLiveBanner();
+              if (target === 'chat') {
+                handleOpenChat(pair, currentScreen === 'myPings' ? 'myPings' : 'home');
+              } else {
+                setCurrentScreen('myPings');
+              }
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.toastTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                {liveBanner.title}
+              </Text>
+              <Text style={[styles.toastSub, { color: colors.accentText }]} numberOfLines={1}>
+                {liveBanner.subtitle}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={dismissLiveBanner}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Text style={[styles.toastClose, { color: colors.textMuted }]}>✕</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </View>
       )}
     </View>
   );
@@ -90,5 +156,34 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  toastWrapper: {
+    position: 'absolute',
+    top: RNPlatform.OS === 'android' ? (RNStatusBar.currentHeight || 28) + 8 : 50,
+    left: SP.lg,
+    right: SP.lg,
+    zIndex: 99,
+  },
+  toastCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: SP.md,
+    paddingVertical: SP.md,
+    borderRadius: R.card,
+    gap: SP.md,
+  },
+  toastTitle: {
+    ...TYPE.body,
+    fontWeight: '700',
+  },
+  toastSub: {
+    ...TYPE.caption,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  toastClose: {
+    fontSize: 15,
+    fontWeight: '700',
+    paddingHorizontal: SP.xs,
   },
 });

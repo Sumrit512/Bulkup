@@ -12,6 +12,7 @@ import { OtpCodeModel } from '../models/OtpCode';
 import { PingModel } from '../models/Ping';
 import { UserModel } from '../models/User';
 import { WhatsAppService } from './whatsappService';
+import { SocketService } from './socketService';
 
 const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const OTP_RESEND_COOLDOWN_MS = 30 * 1000; // 30 seconds
@@ -344,6 +345,7 @@ export class AuthService {
         if (update.name !== undefined) pingUpdate.userName = profile.name;
         if (update.avatar !== undefined) pingUpdate.userAvatar = profile.avatar;
         await PingModel.updateMany({ userId, status: 'active' }, { $set: pingUpdate }).catch(() => {});
+        SocketService.emitPingsChanged({ action: 'profile_updated', userId });
       }
 
       return profile;

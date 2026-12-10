@@ -25,6 +25,8 @@ const PairRequestSchema = new Schema(
     },
     isDemo: { type: Boolean, default: false },
     message: { type: String, default: '' },
+    lastReadAtByUser: { type: Schema.Types.Mixed, default: {} },
+    requestSeenByUser: { type: Schema.Types.Mixed, default: {} },
   },
   {
     timestamps: true,
@@ -33,6 +35,8 @@ const PairRequestSchema = new Schema(
         ret.id = ret._id.toString();
         delete ret._id;
         delete ret.__v;
+        delete ret.lastReadAtByUser;
+        delete ret.requestSeenByUser;
         return ret;
       },
     },

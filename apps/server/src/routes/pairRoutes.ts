@@ -79,6 +79,30 @@ router.get('/user/:userId', requireAuth, async (req: AuthenticatedRequest, res: 
   }
 });
 
+// POST /api/pairs/seen-requests — Mark pair request list as seen
+router.post('/seen-requests', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await PairService.markAllRequestsSeen(req.user!.id);
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/pairs/:id/read — Mark all messages in a chat as read/seen
+router.post('/:id/read', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const id = req.params.id as string;
+    const ok = await PairService.markChatRead(id, req.user!.id);
+    if (!ok) {
+      return res.status(404).json({ error: 'Pair conversation not found or unauthorized' });
+    }
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // PATCH /api/pairs/:id/respond (accept or decline)
 router.patch('/:id/respond', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {

@@ -129,6 +129,10 @@ export interface PairRequest {
   status: PairRequestStatus;
   isDemo?: boolean;
   message?: string;
+  unseenMessageCount?: number;
+  isRequestSeen?: boolean;
+  lastMessageAt?: string | Date;
+  lastMessageSenderId?: string;
   createdAt: string | Date;
   updatedAt?: string | Date;
 }
@@ -160,6 +164,17 @@ export interface QueryNearbyPingsDTO {
   longitude: number;
   radiusMeters?: number; // 10 to 1000
   platform?: Platform;
+}
+
+export interface AutoMatchResult {
+  matched: boolean;
+  pairRequest?: PairRequest;
+  candidate?: Ping;
+  partnerName?: string;
+  distanceMeters?: number;
+  cartAmount?: number;
+  platform?: Platform;
+  message: string;
 }
 
 // Config Constants

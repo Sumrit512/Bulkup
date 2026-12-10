@@ -51,6 +51,7 @@ export const FreeMapView: React.FC<FreeMapViewProps> = ({
           platformName: meta.name,
           lat: p.location.coordinates[1],
           lng: p.location.coordinates[0],
+          cartAmount: p.currentCartAmount || 0,
           shortage: p.cartShortageAmount || 0,
           dist: p.distanceMeters || 0,
         };
@@ -259,7 +260,7 @@ export const FreeMapView: React.FC<FreeMapViewProps> = ({
                     '<span class="popup-badge" style="background:${colors.sageSurface}; color:${accentText}; border:1px solid ${colors.sageBorder};">' + item.platformName + '</span>' +
                   '</div>' +
                   '<div class="popup-info">' +
-                    (item.shortage > 0 ? 'Short of ₹' + item.shortage + ' for free delivery' : 'Ready to combine order') +
+                    (item.cartAmount > 0 ? 'Cart value: ₹' + item.cartAmount : (item.shortage > 0 ? 'Short of ₹' + item.shortage + ' for free delivery' : 'Ready to combine order')) +
                   '</div>' +
                   '<button class="popup-btn" onclick="selectPing(\\'' + item.id + '\\')">Combine Cart ➤</button>' +
                 '</div>';
