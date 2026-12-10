@@ -107,16 +107,14 @@ export const MessageBubble: React.FC<Props> = React.memo(
               activeOpacity={0.7}
               style={[
                 styles.quote,
-                {
-                  backgroundColor: mine ? colors.buttonText : colors.primaryAccent,
-                  borderLeftColor: mine ? colors.buttonText : colors.primaryAccent,
-                },
+                { borderLeftColor: mine ? colors.buttonText : colors.primaryAccent },
               ]}
               accessibilityRole="button"
               accessibilityLabel="Go to replied message"
             >
-              {/* tinted overlay so quote text always reads against the bubble */}
-              <View style={[StyleSheet.absoluteFill, { backgroundColor: bubbleBg, opacity: 0.84 }]} />
+              <View
+                style={[StyleSheet.absoluteFill, { backgroundColor: mine ? colors.buttonText : colors.primaryAccent, opacity: 0.14 }]}
+              />
               <Text style={[styles.quoteName, { color: mine ? colors.buttonText : colors.accentText }]} numberOfLines={1}>
                 {replyTarget ? (replyTarget.senderId === myId ? 'You' : partnerName) : 'Message'}
               </Text>

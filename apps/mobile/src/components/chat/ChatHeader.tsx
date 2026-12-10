@@ -40,8 +40,7 @@ export const ChatHeader: React.FC<Props> = ({ name, platform, online, typing, la
         <View style={[styles.avatar, { backgroundColor: brand.primary }]}>
           <Text style={[styles.avatarText, { color: brand.textColor }]}>{(name || '?')[0].toUpperCase()}</Text>
         </View>
-        {online && !typing && <View style={[styles.dot, { backgroundColor: colors.online, borderColor: colors.background }]} />}
-        {online && typing && <View style={[styles.dot, { backgroundColor: colors.online, borderColor: colors.background }]} />}
+        {online && <View style={[styles.dot, { backgroundColor: colors.online, borderColor: colors.background }]} />}
       </View>
 
       <View style={styles.center}>
