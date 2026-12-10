@@ -16,6 +16,8 @@ export interface ThemeColors {
   sageSurface: string;
   sageBorder: string;
   buttonText: string;
+  tickRead: string; // blue read tick drawn on an accent bubble
+  tickReadCard: string; // blue read tick drawn on a neutral card surface
   blinkit: {
     primary: string;
     secondary: string;
@@ -65,6 +67,8 @@ export const DARK_COLORS: ThemeColors = {
   sageSurface: 'rgba(132, 169, 140, 0.12)',
   sageBorder: 'rgba(132, 169, 140, 0.35)',
   buttonText: '#181A18',
+  tickRead: '#1565C0',
+  tickReadCard: '#4FC3F7',
 
   blinkit: {
     primary: '#EAB308',
@@ -116,6 +120,8 @@ export const LIGHT_COLORS: ThemeColors = {
   sageSurface: 'rgba(77, 120, 88, 0.12)',
   sageBorder: 'rgba(77, 120, 88, 0.3)',
   buttonText: '#FFFFFF',
+  tickRead: '#1565C0',
+  tickReadCard: '#1E88E5',
 
   blinkit: {
     primary: '#CA8A04', // Darker gold-amber for light mode readability
@@ -152,7 +158,7 @@ export type PlatformTheme = 'all' | 'blinkit' | 'zepto' | 'zomato';
 
 type AccentOverride = Pick<
   ThemeColors,
-  'primaryAccent' | 'accentText' | 'accentGlow' | 'sageSurface' | 'sageBorder' | 'buttonText'
+  'primaryAccent' | 'accentText' | 'accentGlow' | 'sageSurface' | 'sageBorder' | 'buttonText' | 'tickRead'
 >;
 
 type NeutralOverride = Pick<
@@ -186,6 +192,7 @@ const PLATFORM_OVERRIDES: {
       sageSurface: 'rgba(248,203,70,0.12)',
       sageBorder: 'rgba(248,203,70,0.38)',
       buttonText: '#1F1A00',
+      tickRead: '#1565C0',
     },
     zepto: {
       background: '#130B1C',
@@ -202,6 +209,7 @@ const PLATFORM_OVERRIDES: {
       sageSurface: 'rgba(123,44,191,0.18)',
       sageBorder: 'rgba(123,44,191,0.5)',
       buttonText: '#FFFFFF',
+      tickRead: '#8FE3FF',
     },
     zomato: {
       background: '#1A0C0F',
@@ -218,6 +226,7 @@ const PLATFORM_OVERRIDES: {
       sageSurface: 'rgba(226,55,68,0.14)',
       sageBorder: 'rgba(226,55,68,0.42)',
       buttonText: '#FFFFFF',
+      tickRead: '#CDEBFF',
     },
   },
   light: {
@@ -228,6 +237,7 @@ const PLATFORM_OVERRIDES: {
       sageSurface: 'rgba(248,203,70,0.22)',
       sageBorder: 'rgba(200,150,0,0.45)',
       buttonText: '#241E00',
+      tickRead: '#1565C0',
     },
     zepto: {
       primaryAccent: '#7B2CBF',
@@ -236,6 +246,7 @@ const PLATFORM_OVERRIDES: {
       sageSurface: 'rgba(123,44,191,0.10)',
       sageBorder: 'rgba(123,44,191,0.30)',
       buttonText: '#FFFFFF',
+      tickRead: '#8FE3FF',
     },
     zomato: {
       primaryAccent: '#E23744',
@@ -244,6 +255,7 @@ const PLATFORM_OVERRIDES: {
       sageSurface: 'rgba(226,55,68,0.10)',
       sageBorder: 'rgba(226,55,68,0.32)',
       buttonText: '#FFFFFF',
+      tickRead: '#CDEBFF',
     },
   },
 };
