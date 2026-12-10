@@ -278,11 +278,12 @@ export const SheetLabel: React.FC<{ children: React.ReactNode; first?: boolean }
 };
 
 /** Input: surfaceLight bg, surfaceBorder, accent border on focus. */
-export const SheetInput: React.FC<TextInputProps> = ({ style, onFocus, onBlur, ...rest }) => {
+export const SheetInput = React.forwardRef<TextInput, TextInputProps>(({ style, onFocus, onBlur, ...rest }, ref) => {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
   return (
     <TextInput
+      ref={ref}
       placeholderTextColor={colors.textMuted}
       {...rest}
       onFocus={(e) => {
@@ -304,7 +305,8 @@ export const SheetInput: React.FC<TextInputProps> = ({ style, onFocus, onBlur, .
       ]}
     />
   );
-};
+});
+SheetInput.displayName = 'SheetInput';
 
 /** Full-width accent button with buttonText. */
 export const PrimaryButton: React.FC<{

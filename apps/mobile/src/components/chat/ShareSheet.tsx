@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useLocation } from '../../context/LocationContext';
@@ -81,10 +81,33 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
     }
   };
 
+  const scrollRef = useRef<ScrollView>(null);
+  const rowY = useRef<Record<number, number>>({});
+  const inputRefs = useRef<Record<string, TextInput | null>>({});
+  const focusNext = (key: string) => inputRefs.current[key]?.focus();
+  const scrollToRow = (i: number) => scrollRef.current?.scrollTo({ y: Math.max(0, (rowY.current[i] ?? 0) - 8), animated: true });
+
+  const footer =
+    step === 'items' ? (
+      <PrimaryButton label="Send items" disabled={parsed.length === 0} onPress={() => post({ type: 'items', payload: { items: parsed, total } })} />
+    ) : step === 'location' ? (
+      <PrimaryButton
+        label="Send location"
+        disabled={!label.trim()}
+        onPress={() => post({ type: 'location', payload: { label: label.trim(), lat: loc.latitude, lng: loc.longitude } })}
+      />
+    ) : step === 'upi' ? (
+      <PrimaryButton
+        label="Send payment request"
+        disabled={!(amountNum > 0) || !upiValid}
+        onPress={() => post({ type: 'upi', payload: { amount: amountNum, upiId: upiId.trim(), payeeName: myName } })}
+      />
+    ) : undefined;
+
   const title = step === 'grid' ? 'Share' : step === 'items' ? 'Add items' : step === 'location' ? 'Drop location' : 'Share UPI';
 
   return (
-    <SheetModal visible={visible} onClose={onClose}>
+    <SheetModal visible={visible} onClose={onClose} footer={footer}>
           <View style={styles.titleRow}>
             {step !== 'grid' ? (
               <TouchableOpacity onPress={() => setStep('grid')} style={styles.back} accessibilityLabel="Back to share options">
@@ -117,20 +140,30 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
           )}
 
           {step === 'items' && (
-            <ScrollView keyboardShouldPersistTaps="handled" style={styles.form} contentContainerStyle={{ paddingBottom: SP.lg }}>
+            <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" style={styles.form} contentContainerStyle={{ paddingBottom: SP.lg }}>
               {rows.map((r, i) => (
-                <View key={i} style={styles.itemRow}>
+                <View key={i} style={styles.itemRow} onLayout={(e) => { rowY.current[i] = e.nativeEvent.layout.y; }}>
                   <SheetInput
+                    ref={(el) => { inputRefs.current[`n${i}`] = el; }}
                     style={{ flex: 1 }}
+                    returnKeyType="next"
+                    blurOnSubmit={false}
+                    onFocus={() => scrollToRow(i)}
+                    onSubmitEditing={() => focusNext(`q${i}`)}
                     placeholder="Item"
                     value={r.name}
                     maxLength={CHAT_LIMITS.maxItemNameLength}
                     onChangeText={(v) => setRows((p) => p.map((x, j) => (j === i ? { ...x, name: v } : x)))}
                   />
                   <SheetInput
+                    ref={(el) => { inputRefs.current[`q${i}`] = el; }}
                     style={{ width: 56, textAlign: 'center' }}
                     placeholder="Qty"
-                    keyboardType="number-pad"
+                    returnKeyType="next"
+                    blurOnSubmit={false}
+                    onFocus={() => scrollToRow(i)}
+                    onSubmitEditing={() => focusNext(`p${i}`)}
+                    keyboardType="numeric"
                     value={r.qty}
                     maxLength={3}
                     onChangeText={(v) => setRows((p) => p.map((x, j) => (j === i ? { ...x, qty: v.replace(/\D/g, '') } : x)))}
@@ -164,11 +197,6 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
                 <Text style={[styles.totalLabel, { color: colors.textSecondary }]}>Total</Text>
                 <Text style={[styles.totalValue, { color: colors.textPrimary }]}>{formatINR(total)}</Text>
               </View>
-              <PrimaryButton
-                label="Send items"
-                disabled={parsed.length === 0}
-                onPress={() => post({ type: 'items', payload: { items: parsed, total } })}
-              />
             </ScrollView>
           )}
 
@@ -176,6 +204,7 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
             <ScrollView keyboardShouldPersistTaps="handled" style={styles.form} contentContainerStyle={{ paddingBottom: SP.lg }}>
               <SheetLabel first>Where should it be dropped?</SheetLabel>
               <SheetInput
+                returnKeyType="done"
                 placeholder="Tower B, Flat 402"
                 value={label}
                 maxLength={CHAT_LIMITS.maxLabelLength}
@@ -184,25 +213,15 @@ export const ShareSheet: React.FC<Props> = ({ visible, onClose, onSend, myName, 
               <Text style={[styles.hint, { color: colors.textMuted }]}>
                 Uses your current location: {loc.latitude.toFixed(4)}, {loc.longitude.toFixed(4)}
               </Text>
-              <PrimaryButton
-                label="Send location"
-                disabled={!label.trim()}
-                onPress={() => post({ type: 'location', payload: { label: label.trim(), lat: loc.latitude, lng: loc.longitude } })}
-              />
             </ScrollView>
           )}
 
           {step === 'upi' && (
             <ScrollView keyboardShouldPersistTaps="handled" style={styles.form} contentContainerStyle={{ paddingBottom: SP.lg }}>
               <SheetLabel first>Amount (₹)</SheetLabel>
-              <SheetInput placeholder="0" keyboardType="decimal-pad" value={amount} maxLength={8} onChangeText={(v) => setAmount(v.replace(/[^0-9.]/g, ''))} />
+              <SheetInput ref={(el) => { inputRefs.current.amt = el; }} returnKeyType="next" blurOnSubmit={false} onSubmitEditing={() => focusNext('upi')} placeholder="0" keyboardType="decimal-pad" value={amount} maxLength={8} onChangeText={(v) => setAmount(v.replace(/[^0-9.]/g, ''))} />
               <SheetLabel>Your UPI id</SheetLabel>
-              <SheetInput placeholder="name@bank" autoCapitalize="none" autoCorrect={false} value={upiId} onChangeText={setUpiId} />
-              <PrimaryButton
-                label="Send payment request"
-                disabled={!(amountNum > 0) || !upiValid}
-                onPress={() => post({ type: 'upi', payload: { amount: amountNum, upiId: upiId.trim(), payeeName: myName } })}
-              />
+              <SheetInput ref={(el) => { inputRefs.current.upi = el; }} returnKeyType="done" placeholder="name@bank" autoCapitalize="none" autoCorrect={false} value={upiId} onChangeText={setUpiId} />
             </ScrollView>
           )}
     </SheetModal>
@@ -217,7 +236,7 @@ const styles = StyleSheet.create({
   tileWrap: { width: '33.33%', alignItems: 'center', paddingVertical: SP.md, minHeight: MIN_TOUCH },
   tile: { width: 60, height: 60, borderRadius: 30, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   tileLabel: { fontSize: 12, marginTop: 8, fontWeight: '500' },
-  form: { marginTop: SP.sm },
+  form: { marginTop: SP.sm, flexGrow: 0, flexShrink: 1 },
   itemRow: { flexDirection: 'row', alignItems: 'center', gap: SP.sm, marginBottom: SP.sm },
   rowDel: { width: 32, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: MIN_TOUCH },

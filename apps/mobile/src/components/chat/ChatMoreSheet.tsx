@@ -54,8 +54,23 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
 
   const title = step === 'menu' ? partnerName : step === 'info' ? 'Pool info' : `Report ${partnerName}`;
 
+  const reportButton = (
+    <PrimaryButton
+            label="Send report"
+            disabled={!reason}
+            loading={sending}
+            onPress={async () => {
+              if (!reason) return;
+              setSending(true);
+              const ok = await onReport(reason, note.trim());
+              setSending(false);
+              if (ok) onClose();
+            }}
+          />
+  );
+
   return (
-    <ChatSheet visible={visible} title={title} onClose={onClose} onBack={step === 'menu' ? undefined : () => setStep('menu')}>
+    <ChatSheet visible={visible} title={title} footer={step === 'report' ? reportButton : undefined} onClose={onClose} onBack={step === 'menu' ? undefined : () => setStep('menu')}>
       {step === 'menu' && (
         <View>
           <Row icon="information-circle-outline" label="Pool info" onPress={() => setStep('info')} />
@@ -94,7 +109,7 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
       )}
 
       {step === 'report' && (
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: SP.md }}>
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingBottom: SP.md }}>
           {REASONS.map((r) => (
             <TouchableOpacity
               key={r.id}
@@ -109,19 +124,6 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
           ))}
           <SheetLabel>Add a note (optional)</SheetLabel>
           <SheetInput value={note} onChangeText={setNote} placeholder="What happened?" multiline maxLength={500} style={{ minHeight: 72, textAlignVertical: 'top' }} />
-          <View style={{ height: SP.md }} />
-          <PrimaryButton
-            label="Send report"
-            disabled={!reason}
-            loading={sending}
-            onPress={async () => {
-              if (!reason) return;
-              setSending(true);
-              const ok = await onReport(reason, note.trim());
-              setSending(false);
-              if (ok) onClose();
-            }}
-          />
         </ScrollView>
       )}
     </ChatSheet>

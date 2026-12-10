@@ -10,14 +10,15 @@ interface Props {
   title: string;
   onClose: () => void;
   onBack?: () => void;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }
 
 /** Bottom sheet in the same style as ShareSheet: radius 28 on top, drag handle, drag down to close. */
-export const ChatSheet: React.FC<Props> = ({ visible, title, onClose, onBack, children }) => {
+export const ChatSheet: React.FC<Props> = ({ visible, title, onClose, onBack, footer, children }) => {
   const { colors } = useTheme();
   return (
-    <SheetModal visible={visible} onClose={onClose}>
+    <SheetModal visible={visible} onClose={onClose} footer={footer}>
       <View style={styles.titleRow}>
         {onBack && (
           <TouchableOpacity onPress={onBack} style={styles.back} accessibilityLabel="Back">
