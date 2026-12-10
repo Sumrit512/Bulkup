@@ -68,6 +68,7 @@ function toUserProfile(doc: any): UserProfile {
     avatar: doc.avatar || '',
     upiId: doc.upiId || '',
     building: doc.building || '',
+    lastSeenAt: doc.lastSeenAt || null,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -281,6 +282,14 @@ export class AuthService {
     inMemoryUsers.set(user.id, user);
     inMemoryUsersByPhone.set(phone, user.id);
     return user;
+  }
+
+  static async setLastSeen(userId: string, at: Date): Promise<void> {
+    const mem = inMemoryUsers.get(userId);
+    if (mem) mem.lastSeenAt = at;
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
+      await UserModel.updateOne({ _id: userId }, { $set: { lastSeenAt: at } }).catch(() => {});
+    }
   }
 
   static async getUserById(userId: string): Promise<UserProfile | null> {

@@ -1,0 +1,440 @@
+import crypto from 'crypto';
+import mongoose from 'mongoose';
+import {
+  CHAT_LIMITS,
+  ChatMessage,
+  ItemsPayload,
+  LocationPayload,
+  MessagePayload,
+  MessageStatus,
+  MessageType,
+  PairRequest,
+  StatusPayload,
+  UpiPayload,
+  calculateSplit,
+  normalizeMessage,
+} from '@bulkup/shared';
+import { ChatMessageModel } from '../models/ChatMessage';
+import { isMongoConnected } from '../config/db';
+import { PairService } from './pairService';
+import { SocketService } from './socketService';
+
+/** In-memory store, used only when MongoDB is not connected. */
+export const chatMemory: ChatMessage[] = [];
+
+export interface SendInput {
+  type?: string;
+  text?: unknown;
+  payload?: unknown;
+  replyTo?: unknown;
+  clientId?: unknown;
+}
+
+export type SendResult =
+  | { ok: true; message: ChatMessage; created: boolean }
+  | { ok: false; error: string; code: number };
+
+const CLIENT_TYPES: MessageType[] = ['text', 'items', 'location', 'upi', 'status', 'split'];
+const STAGES = ['paired', 'items', 'ordered', 'delivered'];
+
+const fail = (error: string, code = 400): SendResult => ({ ok: false, error, code });
+const isStr = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function toMessage(doc: any): ChatMessage {
+  const id = (doc._id || doc.id).toString();
+  const { _id, __v, ...rest } = doc.toObject ? doc.toObject() : doc;
+  return normalizeMessage({ ...rest, id, pairRequestId: String(rest.pairRequestId) } as ChatMessage);
+}
+
+/** Validates + sanitises a client supplied message. Never trusts status, sender or timestamps. */
+function validate(
+  input: SendInput
+): { ok: true; type: MessageType; text: string; payload: MessagePayload | null } | { ok: false; error: string } {
+  const type = (input.type || 'text') as MessageType;
+  if (!CLIENT_TYPES.includes(type)) return { ok: false, error: 'Unsupported message type' };
+
+  if (type === 'text') {
+    const text = typeof input.text === 'string' ? input.text.trim() : '';
+    if (!text) return { ok: false, error: 'Message text is required' };
+    if (text.length > CHAT_LIMITS.maxTextLength) return { ok: false, error: 'Message is too long' };
+    return { ok: true, type, text, payload: null };
+  }
+
+  const raw: any = input.payload && typeof input.payload === 'object' ? input.payload : {};
+
+  if (type === 'items') {
+    const list = Array.isArray(raw.items) ? raw.items : [];
+    if (list.length < 1 || list.length > CHAT_LIMITS.maxItems) return { ok: false, error: 'Add 1 to 20 items' };
+    const items = [];
+    let total = 0;
+    for (const it of list) {
+      const name = typeof it?.name === 'string' ? it.name.trim() : '';
+      const qty = num(it?.qty);
+      const price = num(it?.price);
+      if (!name || name.length > CHAT_LIMITS.maxItemNameLength) return { ok: false, error: 'Invalid item name' };
+      if (!(qty >= 1 && qty <= 999 && Number.isInteger(qty))) return { ok: false, error: 'Invalid quantity' };
+      if (!(price >= 0 && price <= 100000)) return { ok: false, error: 'Invalid price' };
+      items.push({ name, qty, price: round2(price) });
+      total += qty * price;
+    }
+    const payload: ItemsPayload = { items, total: round2(total) };
+    return { ok: true, type, text: `Items added (total ₹${payload.total})`, payload };
+  }
+
+  if (type === 'location') {
+    const lat = num(raw.lat);
+    const lng = num(raw.lng);
+    const label = typeof raw.label === 'string' ? raw.label.trim() : '';
+    if (!(lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180)) return { ok: false, error: 'Invalid coordinates' };
+    if (!label || label.length > CHAT_LIMITS.maxLabelLength) return { ok: false, error: 'Invalid location label' };
+    const payload: LocationPayload = { label, lat, lng };
+    return { ok: true, type, text: `Drop location: ${label}`, payload };
+  }
+
+  if (type === 'upi') {
+    const amount = num(raw.amount);
+    const upiId = typeof raw.upiId === 'string' ? raw.upiId.trim() : '';
+    const payeeName = typeof raw.payeeName === 'string' ? raw.payeeName.trim().slice(0, 80) : '';
+    if (!(amount > 0 && amount <= 100000)) return { ok: false, error: 'Invalid amount' };
+    if (!/^[\w.\-]{2,64}@[\w.\-]{2,64}$/.test(upiId)) return { ok: false, error: 'Invalid UPI id' };
+    const payload: UpiPayload = { amount: round2(amount), upiId, payeeName };
+    return { ok: true, type, text: `Payment request ₹${payload.amount}`, payload };
+  }
+
+  if (type === 'status') {
+    const stage = raw.stage;
+    const text = typeof raw.text === 'string' ? raw.text.trim() : '';
+    if (!STAGES.includes(stage)) return { ok: false, error: 'Invalid stage' };
+    if (!text || text.length > CHAT_LIMITS.maxLabelLength) return { ok: false, error: 'Invalid status text' };
+    const payload: StatusPayload = { stage, text };
+    return { ok: true, type, text, payload };
+  }
+
+  // 'split': the payload is computed server-side from the items cards in this chat.
+  return { ok: true, type, text: 'Split bill summary', payload: null };
+}
+
+export class ChatService {
+  static async assertMember(pairId: string, userId: string): Promise<PairRequest | null> {
+    if (typeof pairId !== 'string' || !pairId) return null;
+    const pair = await PairService.getById(pairId);
+    if (!pair) return null;
+    return pair.requesterId === userId || pair.targetUserId === userId ? pair : null;
+  }
+
+  static partnerOf(pair: PairRequest, userId: string): string {
+    return pair.requesterId === userId ? pair.targetUserId : pair.requesterId;
+  }
+
+  /** Demo neighbours (seeded fake users) never connect, so treat them as always online. */
+  private static isDemoBot(pair: PairRequest, userId: string): boolean {
+    return Boolean(pair.isDemo) && userId === pair.targetUserId;
+  }
+
+  // ---------- fetch ----------
+
+  static async list(
+    pairId: string,
+    opts: { limit?: number; before?: string } = {}
+  ): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+    const paged = opts.limit !== undefined;
+    const limit = Math.min(Math.max(Number(opts.limit) || CHAT_LIMITS.pageSize, 1), CHAT_LIMITS.maxPageSize);
+
+    if (isMongoConnected()) {
+      try {
+        const filter: any = { pairRequestId: pairId };
+        if (opts.before && mongoose.Types.ObjectId.isValid(opts.before)) {
+          const ref: any = await ChatMessageModel.findById(opts.before).select('createdAt').lean();
+          if (ref) {
+            filter.$or = [
+              { createdAt: { $lt: ref.createdAt } },
+              { createdAt: ref.createdAt, _id: { $lt: opts.before } },
+            ];
+          }
+        }
+        if (!paged) {
+          const docs = await ChatMessageModel.find(filter).sort({ createdAt: 1, _id: 1 }).lean();
+          return { messages: docs.map(toMessage), hasMore: false };
+        }
+        const docs = await ChatMessageModel.find(filter)
+          .sort({ createdAt: -1, _id: -1 })
+          .limit(limit + 1)
+          .lean();
+        const hasMore = docs.length > limit;
+        return { messages: docs.slice(0, limit).reverse().map(toMessage), hasMore };
+      } catch (err) {
+        console.error('[ChatService] list error:', err);
+      }
+    }
+
+    let all = chatMemory.filter((m) => m.pairRequestId === pairId);
+    if (opts.before) {
+      const idx = all.findIndex((m) => m.id === opts.before);
+      if (idx >= 0) all = all.slice(0, idx);
+    }
+    if (!paged) return { messages: all.map(normalizeMessage), hasMore: false };
+    return { messages: all.slice(-limit).map(normalizeMessage), hasMore: all.length > limit };
+  }
+
+  // ---------- send ----------
+
+  static async send(
+    pairId: string,
+    sender: { id: string; name: string },
+    input: SendInput
+  ): Promise<SendResult> {
+    const pair = await this.assertMember(pairId, sender.id);
+    if (!pair) return fail('Not authorized for this conversation', 403);
+
+    const v = validate(input);
+    if (!v.ok) return fail(v.error);
+
+    const clientId =
+      typeof input.clientId === 'string' && input.clientId.length >= 8 && input.clientId.length <= 64
+        ? input.clientId
+        : undefined;
+    const replyTo = typeof input.replyTo === 'string' && input.replyTo.length <= 64 ? input.replyTo : null;
+
+    // Idempotent retry: return the message we already saved.
+    if (clientId) {
+      const existing = await this.findByClientId(pairId, clientId, sender.id);
+      if (existing) return { ok: true, message: existing, created: false };
+    }
+
+    let payload = v.payload;
+    if (v.type === 'split') {
+      const { messages } = await this.list(pairId);
+      const names: Record<string, string> = {
+        [pair.requesterId]: pair.requesterName,
+        [pair.targetUserId]: pair.targetUserName || 'Partner',
+      };
+      payload = calculateSplit(messages, [pair.requesterId, pair.targetUserId], names);
+    }
+
+    const partnerId = this.partnerOf(pair, sender.id);
+    const deliverNow = SocketService.isOnline(partnerId) || this.isDemoBot(pair, partnerId);
+    const now = new Date();
+    const data: any = {
+      pairRequestId: pairId,
+      senderId: sender.id,
+      senderName: sender.name || 'Neighbor',
+      text: v.text,
+      type: v.type,
+      payload,
+      replyTo,
+      status: (deliverNow ? 'delivered' : 'sent') as MessageStatus,
+      deliveredAt: deliverNow ? now : null,
+      readAt: null,
+      deletedAt: null,
+      createdAt: now,
+      ...(clientId ? { clientId } : {}),
+    };
+
+    let message: ChatMessage | null = null;
+    if (isMongoConnected()) {
+      try {
+        const doc = await ChatMessageModel.create(data);
+        message = toMessage(doc);
+      } catch (err: any) {
+        if (err?.code === 11000 && clientId) {
+          const existing = await this.findByClientId(pairId, clientId, sender.id);
+          if (existing) return { ok: true, message: existing, created: false };
+        }
+        console.error('[ChatService] Mongo save error:', err);
+        return fail('Could not save message', 500);
+      }
+    } else {
+      message = normalizeMessage({ ...data, id: crypto.randomUUID() });
+      chatMemory.push(message);
+    }
+
+    SocketService.notifyNewMessage(message, pair, partnerId);
+
+    // A demo neighbour answering means they "saw" everything so far.
+    if (this.isDemoBot(pair, sender.id)) {
+      void this.markRead(pairId, pair.requesterId, message.id, { silentIfNone: true });
+    } else if (pair.isDemo && sender.id === pair.requesterId) {
+      this.scheduleDemoReply(pair, message);
+    }
+
+    return { ok: true, message, created: true };
+  }
+
+  private static async findByClientId(
+    pairId: string,
+    clientId: string,
+    senderId: string
+  ): Promise<ChatMessage | null> {
+    if (isMongoConnected()) {
+      const doc = await ChatMessageModel.findOne({ pairRequestId: pairId, clientId, senderId }).lean();
+      return doc ? toMessage(doc) : null;
+    }
+    return chatMemory.find((m) => m.pairRequestId === pairId && m.clientId === clientId && m.senderId === senderId) || null;
+  }
+
+  // ---------- receipts ----------
+
+  /** Mark every 'sent' message addressed to this user as delivered (called when they connect). */
+  static async markDeliveredForUser(userId: string): Promise<void> {
+    const pairs = await PairService.listPairsLite(userId);
+    const ids = pairs.map((p) => p.id);
+    if (!ids.length) return;
+    const now = new Date();
+
+    let touched: Array<{ id: string; pairId: string; senderId: string }> = [];
+    if (isMongoConnected()) {
+      const docs: any[] = await ChatMessageModel.find({
+        pairRequestId: { $in: ids },
+        senderId: { $ne: userId },
+        status: 'sent',
+      })
+        .select('_id pairRequestId senderId')
+        .lean();
+      if (docs.length) {
+        await ChatMessageModel.updateMany(
+          { _id: { $in: docs.map((d) => d._id) }, status: 'sent' },
+          { $set: { status: 'delivered', deliveredAt: now } }
+        );
+      }
+      touched = docs.map((d) => ({ id: d._id.toString(), pairId: String(d.pairRequestId), senderId: d.senderId }));
+    } else {
+      for (const m of chatMemory) {
+        if (ids.includes(m.pairRequestId) && m.senderId !== userId && m.status === 'sent') {
+          m.status = 'delivered';
+          m.deliveredAt = now;
+          touched.push({ id: m.id, pairId: m.pairRequestId, senderId: m.senderId });
+        }
+      }
+    }
+    this.emitGrouped(touched, 'delivered', now);
+  }
+
+  /** Mark partner messages up to (and including) upToMessageId as read by `userId`. */
+  static async markRead(
+    pairId: string,
+    userId: string,
+    upToMessageId: string,
+    opts: { silentIfNone?: boolean } = {}
+  ): Promise<boolean> {
+    const pair = await this.assertMember(pairId, userId);
+    if (!pair) return false;
+    const now = new Date();
+    let touched: Array<{ id: string; pairId: string; senderId: string }> = [];
+
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(upToMessageId)) {
+      const ref: any = await ChatMessageModel.findOne({ _id: upToMessageId, pairRequestId: pairId })
+        .select('createdAt')
+        .lean();
+      if (!ref) return false;
+      const docs: any[] = await ChatMessageModel.find({
+        pairRequestId: pairId,
+        senderId: { $ne: userId },
+        status: { $in: ['sent', 'delivered'] },
+        createdAt: { $lte: ref.createdAt },
+      })
+        .select('_id senderId')
+        .lean();
+      if (docs.length) {
+        await ChatMessageModel.updateMany(
+          { _id: { $in: docs.map((d) => d._id) } },
+          { $set: { status: 'read', readAt: now } }
+        );
+        // deliveredAt stays null for messages read without a separate delivery step
+        await ChatMessageModel.updateMany(
+          { _id: { $in: docs.map((d) => d._id) }, deliveredAt: null },
+          { $set: { deliveredAt: now } }
+        );
+      }
+      touched = docs.map((d) => ({ id: d._id.toString(), pairId, senderId: d.senderId }));
+    } else {
+      const refIdx = chatMemory.findIndex((m) => m.id === upToMessageId && m.pairRequestId === pairId);
+      if (refIdx < 0) return false;
+      chatMemory.forEach((m, i) => {
+        if (
+          i <= refIdx &&
+          m.pairRequestId === pairId &&
+          m.senderId !== userId &&
+          (m.status === 'sent' || m.status === 'delivered')
+        ) {
+          m.status = 'read';
+          m.readAt = now;
+          m.deliveredAt = m.deliveredAt || now;
+          touched.push({ id: m.id, pairId, senderId: m.senderId });
+        }
+      });
+    }
+
+    // keep the existing unread badge in sync
+    await PairService.markChatRead(pairId, userId).catch(() => {});
+    if (touched.length || !opts.silentIfNone) this.emitGrouped(touched, 'read', now);
+    return true;
+  }
+
+  private static emitGrouped(
+    touched: Array<{ id: string; pairId: string; senderId: string }>,
+    status: MessageStatus,
+    at: Date
+  ) {
+    const groups = new Map<string, { pairId: string; senderId: string; ids: string[] }>();
+    for (const t of touched) {
+      const key = `${t.pairId}:${t.senderId}`;
+      const g = groups.get(key) || { pairId: t.pairId, senderId: t.senderId, ids: [] };
+      g.ids.push(t.id);
+      groups.set(key, g);
+    }
+    groups.forEach((g) => SocketService.emitStatus(g.senderId, { pairId: g.pairId, messageIds: g.ids, status, at }));
+  }
+
+  // ---------- delete ----------
+
+  static async deleteMessage(
+    pairId: string,
+    userId: string,
+    messageId: string
+  ): Promise<{ ok: true; deletedAt: Date; pair: PairRequest } | { ok: false; error: string }> {
+    const pair = await this.assertMember(pairId, userId);
+    if (!pair) return { ok: false, error: 'Not authorized for this conversation' };
+    const now = new Date();
+
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(messageId)) {
+      const res = await ChatMessageModel.updateOne(
+        { _id: messageId, pairRequestId: pairId, senderId: userId },
+        { $set: { deletedAt: now, text: '', payload: null } }
+      );
+      if (!res.matchedCount) return { ok: false, error: 'Only the sender can delete a message' };
+    } else {
+      const m = chatMemory.find((x) => x.id === messageId && x.pairRequestId === pairId);
+      if (!m || m.senderId !== userId) return { ok: false, error: 'Only the sender can delete a message' };
+      m.deletedAt = now;
+      m.text = '';
+      m.payload = null;
+    }
+    SocketService.emitDeleted(pair, { pairId, messageId, deletedAt: now });
+    return { ok: true, deletedAt: now, pair };
+  }
+
+  // ---------- demo neighbour ----------
+
+  private static scheduleDemoReply(pair: PairRequest, userMsg: ChatMessage) {
+    const peerId = pair.targetUserId;
+    const peerName = pair.targetUserName || 'Partner';
+    setTimeout(async () => {
+      try {
+        const lower = (userMsg.text || '').toLowerCase();
+        let reply = `Got it! Adding that to our ${pair.platform.toUpperCase()} cart now. Let me know if you need anything else! 🙌`;
+        if (userMsg.type === 'location' || /flat|tower|door|drop/.test(lower)) {
+          reply = 'Noted! I will ask the delivery rider to deliver to your door/flat as well once it arrives. 📍';
+        } else if (userMsg.type === 'upi' || userMsg.type === 'split' || /upi|pay|₹|split/.test(lower)) {
+          reply = "Received payment details! I'll complete checkout right away. Saved on delivery fee! 🎉";
+        } else if (userMsg.type === 'items' || /milk|bread|eggs|chips/.test(lower)) {
+          reply = 'Added to cart! That brings our total right to the free delivery threshold. Placed order! 🚀';
+        }
+        await ChatService.send(pair.id, { id: peerId, name: peerName }, { type: 'text', text: reply });
+      } catch (e) {
+        console.warn('Error in simulated reply:', e);
+      }
+    }, 2000);
+  }
+}

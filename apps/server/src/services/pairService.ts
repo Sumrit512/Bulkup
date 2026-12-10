@@ -5,10 +5,10 @@ import { ChatMessageModel } from '../models/ChatMessage';
 import { PingModel } from '../models/Ping';
 import { isMongoConnected } from '../config/db';
 import { SocketService } from './socketService';
+import { ChatService, chatMemory } from './chatService';
 import crypto from 'crypto';
 
 let inMemoryPairRequests: any[] = [];
-let inMemoryChatMessages: ChatMessage[] = [];
 let onPingPairedCallback: ((pingId: string) => void) | null = null;
 
 function sanitizeUserKey(userId: string): string {
@@ -234,7 +234,7 @@ export class PairService {
         enrichPairForUser(
           r,
           userId,
-          inMemoryChatMessages.filter((m) => m.pairRequestId === r.id)
+          chatMemory.filter((m) => m.pairRequestId === r.id)
         )
       );
   }
@@ -379,97 +379,53 @@ export class PairService {
   }
 
   /**
-   * Send a chat message within a pair
+   * Lightweight membership list used by realtime code: every pair the user belongs to.
+   */
+  static async listPairsLite(
+    userId: string
+  ): Promise<Array<{ id: string; requesterId: string; targetUserId: string; isDemo?: boolean }>> {
+    if (isMongoConnected()) {
+      try {
+        const docs = await PairRequestModel.find({
+          $or: [{ requesterId: userId }, { targetUserId: userId }],
+        })
+          .select('requesterId targetUserId isDemo')
+          .lean();
+        return docs.map((d: any) => ({
+          id: d._id.toString(),
+          requesterId: d.requesterId,
+          targetUserId: d.targetUserId,
+          isDemo: d.isDemo,
+        }));
+      } catch (err) {
+        console.error('[PairService] listPairsLite error:', err);
+      }
+    }
+    return inMemoryPairRequests
+      .filter((r) => r.requesterId === userId || r.targetUserId === userId)
+      .map((r) => ({ id: r.id, requesterId: r.requesterId, targetUserId: r.targetUserId, isDemo: r.isDemo }));
+  }
+
+  /**
+   * Send a plain text chat message. Kept for existing callers; all logic lives in ChatService.
    */
   static async sendMessage(params: {
     pairRequestId: string;
     senderId: string;
     senderName: string;
     text: string;
+    clientId?: string;
   }): Promise<ChatMessage> {
-    const msgData: any = {
-      pairRequestId: params.pairRequestId,
-      senderId: params.senderId,
-      senderName: params.senderName,
-      text: params.text,
-      createdAt: new Date(),
-    };
-
-    let createdId: string = crypto.randomUUID();
-
-    if (isMongoConnected()) {
-      try {
-        const doc = await ChatMessageModel.create(msgData);
-        createdId = doc._id.toString();
-      } catch (err) {
-        console.error('[PairService] Mongo error sending message:', err);
-      }
-    }
-
-    const memoryMsg: ChatMessage = {
-      ...msgData,
-      id: createdId,
-    };
-    inMemoryChatMessages.push(memoryMsg);
-
-    // Simulate realistic peer reply ONLY for demo bot pairs when the real user sends a message
-    const pairReq = await PairService.getById(params.pairRequestId);
-    SocketService.emitChatMessage(memoryMsg, pairReq);
-
-    if (pairReq?.isDemo) {
-      const peerId = pairReq.requesterId === params.senderId ? pairReq.targetUserId : pairReq.requesterId;
-      const peerName =
-        pairReq.requesterId === params.senderId ? (pairReq.targetUserName || 'Partner') : pairReq.requesterName;
-
-      // Only reply if the sender is the human requester, not the demo bot itself
-      if (params.senderId === pairReq.requesterId && peerId !== params.senderId) {
-        setTimeout(async () => {
-          try {
-            const lower = params.text.toLowerCase();
-            let chosenReply = `Got it! Adding that to our ${pairReq.platform.toUpperCase()} cart now. Let me know if you need anything else! 🙌`;
-
-            if (lower.includes('flat') || lower.includes('tower') || lower.includes('door') || lower.includes('drop')) {
-              chosenReply = `Noted! I will ask the delivery rider to deliver to your door/flat as well once it arrives. 📍`;
-            } else if (lower.includes('upi') || lower.includes('pay') || lower.includes('₹') || lower.includes('split')) {
-              chosenReply = `Received payment details! I'll complete checkout right away. Saved on delivery fee! 🎉`;
-            } else if (lower.includes('milk') || lower.includes('bread') || lower.includes('eggs') || lower.includes('chips')) {
-              chosenReply = `Added to cart! That brings our total right to the free delivery threshold. Placed order! 🚀`;
-            }
-
-            await PairService.sendMessage({
-              pairRequestId: params.pairRequestId,
-              senderId: peerId,
-              senderName: peerName,
-              text: chosenReply,
-            });
-          } catch (e) {
-            console.warn('Error in simulated reply:', e);
-          }
-        }, 2000);
-      }
-    }
-
-    return memoryMsg;
+    const res = await ChatService.send(
+      params.pairRequestId,
+      { id: params.senderId, name: params.senderName },
+      { type: 'text', text: params.text, clientId: params.clientId }
+    );
+    if (!res.ok) throw new Error(res.error);
+    return res.message;
   }
 
-  /**
-   * Get messages for a pair request
-   */
   static async getMessages(pairRequestId: string): Promise<ChatMessage[]> {
-    if (isMongoConnected()) {
-      try {
-        const docs = await ChatMessageModel.find({ pairRequestId })
-          .sort({ createdAt: 1 })
-          .lean();
-        return docs.map((doc: any) => ({
-          ...doc,
-          id: doc._id.toString(),
-        }));
-      } catch (err) {
-        console.error('[PairService] Mongo error fetching messages:', err);
-      }
-    }
-
-    return inMemoryChatMessages.filter((m) => m.pairRequestId === pairRequestId);
+    return (await ChatService.list(pairRequestId)).messages;
   }
 }

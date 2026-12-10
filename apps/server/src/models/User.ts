@@ -10,6 +10,7 @@ const UserSchema = new Schema(
     avatar: { type: String, default: '' },
     upiId: { type: String, default: '', trim: true },
     building: { type: String, default: '', trim: true },
+    lastSeenAt: { type: Date, default: null },
   },
   {
     timestamps: true,
