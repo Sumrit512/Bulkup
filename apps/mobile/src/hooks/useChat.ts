@@ -5,6 +5,7 @@ import {
   MessagePayload,
   MessageStatus,
   MessageType,
+  PairSummary,
   normalizeMessage,
 } from '@bulkup/shared';
 import { api } from '../services/api';
@@ -89,6 +90,29 @@ export function useChat(opts: {
     const sub = AppState.addEventListener('change', (s) => setAppActive(s === 'active'));
     return () => sub.remove();
   }, []);
+
+  // ---- full-history summary (totals, stage, mute/block state) ----
+  const [summary, setSummary] = useState<PairSummary | null>(null);
+  const refreshSummary = useCallback(async () => {
+    const next = await api.getSummary(pairId);
+    if (next) setSummary(next);
+  }, [pairId]);
+
+  // refresh when an items / status / split message arrives, changes or is deleted
+  const summaryKey = useMemo(
+    () =>
+      messages
+        .filter((m) => m.type === 'items' || m.type === 'status' || m.type === 'split')
+        .map((m) => `${m.id}${m.deletedAt ? 'x' : ''}`)
+        .join(','),
+    [messages]
+  );
+  useEffect(() => {
+    const t = setTimeout(refreshSummary, 250);
+    return () => clearTimeout(t);
+  }, [summaryKey, refreshSummary, socket.connectCount]);
+
+  useEffect(() => setSummary(null), [pairId]);
 
   // ---- history (initial + after every reconnect) ----
   const loadLatest = useCallback(async () => {
@@ -339,5 +363,8 @@ export function useChat(opts: {
     partnerOnline: Boolean(partnerPresence?.online),
     partnerLastSeenAt: partnerPresence?.lastSeenAt ?? null,
     connected: socket.connected,
+    summary,
+    refreshSummary,
+    patchSummary: (patch: Partial<PairSummary>) => setSummary((s) => (s ? { ...s, ...patch } : s)),
   };
 }

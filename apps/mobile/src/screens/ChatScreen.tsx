@@ -26,6 +26,9 @@ import { Composer } from '../components/chat/Composer';
 import { ShareSheet } from '../components/chat/ShareSheet';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
 import { Toast } from '../components/chat/Toast';
+import { ChatMoreSheet } from '../components/chat/ChatMoreSheet';
+import { BlockedBanner } from '../components/chat/BlockedBanner';
+import { api } from '../services/api';
 import { copyText, messageToPlainText, previewText, useKeyboardVisible } from '../components/chat/utils';
 
 interface ChatScreenProps {
@@ -53,6 +56,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const [shareOpen, setShareOpen] = useState(false);
   const [menuMsg, setMenuMsg] = useState<UiMessage | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Keep the Home unread badge cleared while this chat is open.
@@ -72,8 +76,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     return () => sub.remove();
   }, [emojiOpen]);
 
-  const stage = useMemo(() => derivePoolStage(chat.messages), [chat.messages]);
-  const cartTotal = useMemo(
+  // Totals come from the server summary (full history); the loaded page is only the fallback.
+  const localStage = useMemo(() => derivePoolStage(chat.messages), [chat.messages]);
+  const localTotal = useMemo(
     () =>
       chat.messages.reduce(
         (sum, m) => (m.type === 'items' && !m.deletedAt ? sum + ((m.payload as ItemsPayload | null)?.total || 0) : sum),
@@ -81,6 +86,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
       ),
     [chat.messages]
   );
+  const stage = chat.summary?.stage ?? localStage;
+  const cartTotal = chat.summary?.cartTotal ?? localTotal;
+  const blocked = Boolean(chat.summary?.blockedByMe);
+  const muted = Boolean(chat.summary?.muted);
 
   const sendAndScroll = useCallback(
     (input: Parameters<typeof chat.send>[0]) => {
@@ -115,11 +124,38 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     ]);
   };
 
-  const showMore = () =>
-    Alert.alert(
-      `${meta.name} pool with ${partnerName}`,
-      `Status: ${pairRequest.status}\nFree delivery from ₹${meta.defaultFreeThreshold}`
-    );
+  const toggleMute = async (next: boolean) => {
+    chat.patchSummary({ muted: next });
+    if (!(await api.setMuted(pairRequest.id, next))) {
+      chat.patchSummary({ muted: !next });
+      setToast('Could not update mute');
+    } else {
+      setToast(next ? 'Notifications muted' : 'Notifications on');
+    }
+  };
+
+  const toggleBlock = () => {
+    const next = !blocked;
+    const run = async () => {
+      chat.patchSummary({ blockedByMe: next });
+      if (await api.setBlocked(partnerId, next)) setToast(next ? `${partnerName} blocked` : `${partnerName} unblocked`);
+      else {
+        chat.patchSummary({ blockedByMe: !next });
+        setToast('Something went wrong');
+      }
+    };
+    if (!next) return void run();
+    Alert.alert(`Block ${partnerName}?`, "You won't receive their messages, and they won't see when you're online.", [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Block', style: 'destructive', onPress: () => void run() },
+    ]);
+  };
+
+  const sendReport = async (reason: Parameters<typeof api.reportPair>[1], note: string) => {
+    const err = await api.reportPair(pairRequest.id, reason, note);
+    setToast(err ? err : 'Report sent. Thank you.');
+    return !err;
+  };
 
   const replyInfo = replyTo
     ? { name: replyTo.senderId === myId ? 'You' : partnerName, preview: previewText(replyTo) }
@@ -136,7 +172,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         typing={chat.partnerTyping}
         lastSeenAt={chat.partnerLastSeenAt}
         onBack={onBack}
-        onMore={showMore}
+        onMore={() => setMoreOpen(true)}
       />
       <KeyboardAvoidingView style={styles.flex} behavior={RNPlatform.OS === 'ios' ? 'padding' : undefined}>
         <PoolProgress platform={pairRequest.platform} stage={stage} cartTotal={cartTotal} compact={keyboardOpen || emojiOpen} />
@@ -180,6 +216,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           )}
         </View>
 
+        {blocked ? (
+          <BlockedBanner name={partnerName} onUnblock={toggleBlock} />
+        ) : (
         <Composer
           value={text}
           onChangeText={handleChangeText}
@@ -191,9 +230,22 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           reply={replyInfo}
           onCancelReply={() => setReplyTo(null)}
         />
+        )}
       </KeyboardAvoidingView>
 
       <Toast message={toast} onHide={() => setToast(null)} />
+      <ChatMoreSheet
+        visible={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        partnerName={partnerName}
+        platform={pairRequest.platform}
+        pairStatus={pairRequest.status}
+        muted={muted}
+        blocked={blocked}
+        onToggleMute={toggleMute}
+        onToggleBlock={toggleBlock}
+        onReport={sendReport}
+      />
       <ShareSheet
         visible={shareOpen}
         onClose={() => setShareOpen(false)}

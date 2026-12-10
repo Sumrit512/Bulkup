@@ -5,6 +5,8 @@ import {
   ChatMessage,
   MessagePayload,
   MessageType,
+  PairSummary,
+  ReportReason,
   CreatePingDTO,
   MatchMode,
   PairRequest,
@@ -368,6 +370,89 @@ export const api = {
       return true;
     } catch {
       return false;
+    }
+  },
+
+  async getSummary(pairRequestId: string): Promise<PairSummary | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/summary`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: PairSummary }>(res);
+      return json.data;
+    } catch (err) {
+      console.warn('[API] Could not fetch chat summary:', err);
+      return null;
+    }
+  },
+
+  async setMuted(pairRequestId: string, muted: boolean): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/mute`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ muted }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async setBlocked(userId: string, blocked: boolean): Promise<boolean> {
+    try {
+      const res = await fetch(
+        blocked ? `${API_BASE_URL}/api/users/block` : `${API_BASE_URL}/api/users/block/${encodeURIComponent(userId)}`,
+        {
+          method: blocked ? 'POST' : 'DELETE',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: blocked ? JSON.stringify({ userId }) : undefined,
+        }
+      );
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /** Returns null on success, otherwise an error message. */
+  async reportPair(pairRequestId: string, reason: ReportReason, note?: string): Promise<string | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/report`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ reason, note }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return null;
+    } catch (err: any) {
+      return err?.message || 'Could not send report';
+    }
+  },
+
+  async registerPushToken(token: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/users/push-token`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ token }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async removePushToken(token: string): Promise<void> {
+    try {
+      await fetch(`${API_BASE_URL}/api/users/push-token`, {
+        method: 'DELETE',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ token }),
+      });
+    } catch {
+      /* best effort */
     }
   },
 

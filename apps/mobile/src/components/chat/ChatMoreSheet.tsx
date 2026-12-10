@@ -1,0 +1,137 @@
+import React, { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { PLATFORMS, Platform as PlatformId, ReportReason } from '@bulkup/shared';
+import { useTheme } from '../../context/ThemeContext';
+import { MIN_TOUCH, R, SP } from '../../theme/spacing';
+import { PrimaryButton, SheetInput, SheetLabel } from '../Sheet';
+import { ChatSheet } from './ChatSheet';
+
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+const REASONS: Array<{ id: ReportReason; label: string }> = [
+  { id: 'spam', label: 'Spam' },
+  { id: 'abusive', label: 'Abusive or harassing' },
+  { id: 'scam', label: 'Scam or fraud' },
+  { id: 'other', label: 'Something else' },
+];
+
+interface Props {
+  visible: boolean;
+  onClose: () => void;
+  partnerName: string;
+  platform: PlatformId;
+  pairStatus: string;
+  muted: boolean;
+  blocked: boolean;
+  onToggleMute: (muted: boolean) => void;
+  onToggleBlock: () => void;
+  onReport: (reason: ReportReason, note: string) => Promise<boolean>;
+}
+
+export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, platform, pairStatus, muted, blocked, onToggleMute, onToggleBlock, onReport }) => {
+  const { colors } = useTheme();
+  const [step, setStep] = useState<'menu' | 'info' | 'report'>('menu');
+  const [reason, setReason] = useState<ReportReason | null>(null);
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(false);
+  const meta = PLATFORMS[platform];
+
+  useEffect(() => {
+    if (visible) {
+      setStep('menu');
+      setReason(null);
+      setNote('');
+    }
+  }, [visible]);
+
+  const Row: React.FC<{ icon: IconName; label: string; onPress?: () => void; danger?: boolean; right?: React.ReactNode }> = ({ icon, label, onPress, danger, right }) => (
+    <TouchableOpacity style={styles.row} onPress={onPress} disabled={!onPress} accessibilityRole="button">
+      <Ionicons name={icon} size={22} color={danger ? colors.status.declined : colors.accentText} />
+      <Text style={[styles.rowText, { color: danger ? colors.status.declined : colors.textPrimary }]}>{label}</Text>
+      {right}
+    </TouchableOpacity>
+  );
+
+  const title = step === 'menu' ? partnerName : step === 'info' ? 'Pool info' : `Report ${partnerName}`;
+
+  return (
+    <ChatSheet visible={visible} title={title} onClose={onClose} onBack={step === 'menu' ? undefined : () => setStep('menu')}>
+      {step === 'menu' && (
+        <View>
+          <Row icon="information-circle-outline" label="Pool info" onPress={() => setStep('info')} />
+          <Row
+            icon={muted ? 'notifications-off-outline' : 'notifications-outline'}
+            label="Mute notifications"
+            onPress={() => onToggleMute(!muted)}
+            right={
+              <Switch
+                value={muted}
+                onValueChange={onToggleMute}
+                trackColor={{ false: colors.surfaceBorder, true: colors.primaryAccent }}
+                thumbColor={colors.surface}
+              />
+            }
+          />
+          <Row
+            icon={blocked ? 'checkmark-circle-outline' : 'ban-outline'}
+            label={blocked ? `Unblock ${partnerName}` : `Block ${partnerName}`}
+            danger={!blocked}
+            onPress={() => {
+              onClose();
+              onToggleBlock();
+            }}
+          />
+          <Row icon="flag-outline" label={`Report ${partnerName}`} danger onPress={() => setStep('report')} />
+        </View>
+      )}
+
+      {step === 'info' && (
+        <View style={{ gap: SP.sm, paddingBottom: SP.md }}>
+          <Text style={[styles.info, { color: colors.textPrimary }]}>{meta.name} pool with {partnerName}</Text>
+          <Text style={[styles.infoSub, { color: colors.textSecondary }]}>Status: {pairStatus}</Text>
+          <Text style={[styles.infoSub, { color: colors.textSecondary }]}>Free delivery from ₹{meta.defaultFreeThreshold}</Text>
+        </View>
+      )}
+
+      {step === 'report' && (
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: SP.md }}>
+          {REASONS.map((r) => (
+            <TouchableOpacity
+              key={r.id}
+              style={[styles.reason, { borderColor: reason === r.id ? colors.primaryAccent : colors.surfaceBorder, backgroundColor: reason === r.id ? colors.sageSurface : 'transparent' }]}
+              onPress={() => setReason(r.id)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: reason === r.id }}
+            >
+              <Ionicons name={reason === r.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={reason === r.id ? colors.accentText : colors.textMuted} />
+              <Text style={[styles.rowText, { color: colors.textPrimary }]}>{r.label}</Text>
+            </TouchableOpacity>
+          ))}
+          <SheetLabel>Add a note (optional)</SheetLabel>
+          <SheetInput value={note} onChangeText={setNote} placeholder="What happened?" multiline maxLength={500} style={{ minHeight: 72, textAlignVertical: 'top' }} />
+          <View style={{ height: SP.md }} />
+          <PrimaryButton
+            label="Send report"
+            disabled={!reason}
+            loading={sending}
+            onPress={async () => {
+              if (!reason) return;
+              setSending(true);
+              const ok = await onReport(reason, note.trim());
+              setSending(false);
+              if (ok) onClose();
+            }}
+          />
+        </ScrollView>
+      )}
+    </ChatSheet>
+  );
+};
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: SP.md, minHeight: MIN_TOUCH + 4 },
+  rowText: { flex: 1, fontSize: 15, fontWeight: '500' },
+  reason: { flexDirection: 'row', alignItems: 'center', gap: SP.md, minHeight: MIN_TOUCH, borderWidth: 1, borderRadius: R.lg, paddingHorizontal: SP.md, marginBottom: SP.sm },
+  info: { fontSize: 16, fontWeight: '600' },
+  infoSub: { fontSize: 14 },
+});
