@@ -24,7 +24,34 @@ const PairRequestSchema = new Schema(
       index: true,
     },
     isDemo: { type: Boolean, default: false },
+    mutedBy: { type: [String], default: [] },
     message: { type: String, default: '' },
+    cart: {
+      type: [
+        new Schema(
+          {
+            userId: { type: String, required: true },
+            items: {
+              type: [
+                new Schema(
+                  { id: { type: String, required: true }, name: String, qty: Number, price: Number },
+                  { _id: false }
+                ),
+              ],
+              default: [],
+            },
+            updatedAt: { type: Date, default: Date.now },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    cartLocked: { type: Boolean, default: false },
+    expiresAt: { type: Date, default: null },
+    deliveredAt: { type: Date, default: null },
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: { type: String, default: null },
     lastReadAtByUser: { type: Schema.Types.Mixed, default: {} },
     requestSeenByUser: { type: Schema.Types.Mixed, default: {} },
   },
@@ -35,6 +62,7 @@ const PairRequestSchema = new Schema(
         ret.id = ret._id.toString();
         delete ret._id;
         delete ret.__v;
+        delete ret.mutedBy;
         delete ret.lastReadAtByUser;
         delete ret.requestSeenByUser;
         return ret;

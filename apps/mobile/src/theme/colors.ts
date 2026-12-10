@@ -16,6 +16,10 @@ export interface ThemeColors {
   sageSurface: string;
   sageBorder: string;
   buttonText: string;
+  bubbleOwn: string; // background of own-message bubbles (equals primaryAccent except Zomato, for text contrast)
+  tickRead: string; // blue read tick drawn on an accent bubble
+  tickReadCard: string; // blue read tick drawn on a neutral card surface
+  online: string; // presence green, independent of the platform accent
   blinkit: {
     primary: string;
     secondary: string;
@@ -55,7 +59,7 @@ export const DARK_COLORS: ThemeColors = {
 
   textPrimary: '#F3F4F1', // Warm limestone chalk
   textSecondary: '#A2ABA0', // Soft lichen stone gray
-  textMuted: '#6E776C', // Weathered stone gray
+  textMuted: '#8A9387', // Weathered stone gray (>= 4.5:1 on background)
 
   primaryAccent: '#84A98C', // Aesthetic earthy sage green
   accentText: '#84A98C',
@@ -65,6 +69,10 @@ export const DARK_COLORS: ThemeColors = {
   sageSurface: 'rgba(132, 169, 140, 0.12)',
   sageBorder: 'rgba(132, 169, 140, 0.35)',
   buttonText: '#181A18',
+  bubbleOwn: '#84A98C',
+  tickRead: '#0B3C8A',
+  tickReadCard: '#4FC3F7',
+  online: '#4ADE80',
 
   blinkit: {
     primary: '#EAB308',
@@ -106,7 +114,7 @@ export const LIGHT_COLORS: ThemeColors = {
 
   textPrimary: '#1B1E1A', // Deep basalt charcoal
   textSecondary: '#565F54', // Slate stone gray
-  textMuted: '#849081', // Weathered light stone
+  textMuted: '#667362', // Weathered light stone (>= 4.5:1 on background)
 
   primaryAccent: '#4D7858', // Deep organic sage green (high contrast on light)
   accentText: '#4D7858',
@@ -116,6 +124,10 @@ export const LIGHT_COLORS: ThemeColors = {
   sageSurface: 'rgba(77, 120, 88, 0.12)',
   sageBorder: 'rgba(77, 120, 88, 0.3)',
   buttonText: '#FFFFFF',
+  bubbleOwn: '#4D7858',
+  tickRead: '#A5DCFF',
+  tickReadCard: '#1E88E5',
+  online: '#15803D',
 
   blinkit: {
     primary: '#CA8A04', // Darker gold-amber for light mode readability
@@ -150,15 +162,26 @@ export const LIGHT_COLORS: ThemeColors = {
 export type ThemeMode = 'dark' | 'light';
 export type PlatformTheme = 'all' | 'blinkit' | 'zepto' | 'zomato';
 
-type PlatformOverride = Pick<
+type AccentOverride = Pick<
+  ThemeColors,
+  'primaryAccent' | 'accentText' | 'accentGlow' | 'sageSurface' | 'sageBorder' | 'buttonText' | 'tickRead' | 'bubbleOwn'
+>;
+
+type NeutralOverride = Pick<
   ThemeColors,
   | 'background' | 'surface' | 'surfaceLight' | 'surfaceBorder' | 'surfaceElevated'
   | 'textPrimary' | 'textSecondary' | 'textMuted'
-  | 'primaryAccent' | 'accentText' | 'accentGlow'
-  | 'sageSurface' | 'sageBorder' | 'buttonText'
 >;
 
-const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>, PlatformOverride>> = {
+type PlatformKey = Exclude<PlatformTheme, 'all'>;
+
+// Dark mode tints the whole screen per platform (accent + neutrals).
+// Light mode keeps the neutral background/surface/text from LIGHT_COLORS for every
+// platform, so it only overrides accent tokens.
+const PLATFORM_OVERRIDES: {
+  dark: Record<PlatformKey, AccentOverride & NeutralOverride>;
+  light: Record<PlatformKey, AccentOverride>;
+} = {
   dark: {
     blinkit: {
       background: '#16140A',
@@ -170,11 +193,13 @@ const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>
       textSecondary: '#B0A77A',
       textMuted: '#978F65', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#F8CB46',
+      bubbleOwn: '#F8CB46',
       accentText: '#F8CB46',
       accentGlow: 'rgba(248,203,70,0.28)',
       sageSurface: 'rgba(248,203,70,0.12)',
       sageBorder: 'rgba(248,203,70,0.38)',
       buttonText: '#1F1A00',
+      tickRead: '#1565C0',
     },
     zepto: {
       background: '#130B1C',
@@ -186,11 +211,13 @@ const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>
       textSecondary: '#A793BE',
       textMuted: '#927EA9', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#7B2CBF',
+      bubbleOwn: '#7B2CBF',
       accentText: '#C08CF5',
       accentGlow: 'rgba(123,44,191,0.4)',
       sageSurface: 'rgba(123,44,191,0.18)',
       sageBorder: 'rgba(123,44,191,0.5)',
       buttonText: '#FFFFFF',
+      tickRead: '#8FE3FF',
     },
     zomato: {
       background: '#1A0C0F',
@@ -202,61 +229,45 @@ const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>
       textSecondary: '#B8939A',
       textMuted: '#A27F86', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#E23744',
+      bubbleOwn: '#D32F3C',
       accentText: '#FF6B6B',
       accentGlow: 'rgba(226,55,68,0.35)',
       sageSurface: 'rgba(226,55,68,0.14)',
       sageBorder: 'rgba(226,55,68,0.42)',
       buttonText: '#FFFFFF',
+      tickRead: '#CDEBFF',
     },
   },
   light: {
     blinkit: {
-      background: '#FFFBEB',
-      surface: '#FFFFFF',
-      surfaceLight: '#FFF3C4',
-      surfaceBorder: '#F0E2A8',
-      surfaceElevated: '#FFFFFF',
-      textPrimary: '#241E00',
-      textSecondary: '#5E5420',
-      textMuted: '#796E3F', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#F8CB46',
+      bubbleOwn: '#F8CB46',
       accentText: '#7A5C00',
       accentGlow: 'rgba(248,203,70,0.4)',
       sageSurface: 'rgba(248,203,70,0.22)',
       sageBorder: 'rgba(200,150,0,0.45)',
       buttonText: '#241E00',
+      tickRead: '#1565C0',
     },
     zepto: {
-      background: '#F8F3FF',
-      surface: '#FFFFFF',
-      surfaceLight: '#EFE4FB',
-      surfaceBorder: '#DCC9F2',
-      surfaceElevated: '#FFFFFF',
-      textPrimary: '#1E0F2E',
-      textSecondary: '#573C75',
-      textMuted: '#745F8E', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#7B2CBF',
+      bubbleOwn: '#7B2CBF',
       accentText: '#7B2CBF',
       accentGlow: 'rgba(123,44,191,0.25)',
       sageSurface: 'rgba(123,44,191,0.10)',
       sageBorder: 'rgba(123,44,191,0.30)',
       buttonText: '#FFFFFF',
+      tickRead: '#8FE3FF',
     },
     zomato: {
-      background: '#FFF5F6',
-      surface: '#FFFFFF',
-      surfaceLight: '#FFE6E9',
-      surfaceBorder: '#F5C9CF',
-      surfaceElevated: '#FFFFFF',
-      textPrimary: '#2A0A0F',
-      textSecondary: '#7A3A43',
-      textMuted: '#915B65', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#E23744',
+      bubbleOwn: '#D32F3C',
       accentText: '#C42434',
       accentGlow: 'rgba(226,55,68,0.28)',
       sageSurface: 'rgba(226,55,68,0.10)',
       sageBorder: 'rgba(226,55,68,0.32)',
       buttonText: '#FFFFFF',
+      tickRead: '#CDEBFF',
     },
   },
 };
@@ -264,6 +275,7 @@ const PLATFORM_OVERRIDES: Record<ThemeMode, Record<Exclude<PlatformTheme, 'all'>
 export function getThemeColors(mode: ThemeMode, platform: PlatformTheme | null): ThemeColors {
   const base = mode === 'dark' ? DARK_COLORS : LIGHT_COLORS;
   if (!platform || platform === 'all') return base;
+  // Light mode: override holds accent tokens only, so background/surface/text stay neutral.
   const override = PLATFORM_OVERRIDES[mode][platform];
   return {
     ...base,

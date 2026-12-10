@@ -14,6 +14,9 @@ import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LocationProvider } from './src/context/LocationContext';
 import { PingsProvider, usePings } from './src/context/PingsContext';
+import * as Notifications from 'expo-notifications';
+import { registerForPush } from './src/services/push';
+import { SocketProvider } from './src/context/SocketContext';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { MyPingsScreen } from './src/screens/MyPingsScreen';
@@ -26,6 +29,32 @@ function MainApp() {
   const [currentScreen, setCurrentScreen] = useState<'home' | 'myPings' | 'chat'>('home');
   const [activeChatPair, setActiveChatPair] = useState<PairRequest | null>(null);
   const [returnScreen, setReturnScreen] = useState<'home' | 'myPings'>('home');
+
+  // Ask for notification permission once and register the push token after login.
+  useEffect(() => {
+    void registerForPush();
+  }, []);
+
+  // Tapping a notification opens that chat (also when the app was started by the tap).
+  const [pendingChatId, setPendingChatId] = useState<string | null>(null);
+  useEffect(() => {
+    const take = (resp: Notifications.NotificationResponse | null) => {
+      const id = (resp?.notification.request.content.data as { pairId?: string } | undefined)?.pairId;
+      if (id) setPendingChatId(id);
+    };
+    Notifications.getLastNotificationResponseAsync().then(take).catch(() => {});
+    const sub = Notifications.addNotificationResponseReceivedListener(take);
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!pendingChatId) return;
+    const pair = pairRequests.find((r) => r.id === pendingChatId);
+    if (pair) {
+      setPendingChatId(null);
+      setActiveChatPair(pair);
+      setCurrentScreen('chat');
+    }
+  }, [pendingChatId, pairRequests]);
 
   // Auto-dismiss live notification toast after 6 seconds
   useEffect(() => {
@@ -139,9 +168,11 @@ export default function App() {
     <AuthProvider>
       <LocationProvider>
         <PingsProvider>
-          <ThemeProvider>
-            <RootRouter />
-          </ThemeProvider>
+          <SocketProvider>
+            <ThemeProvider>
+              <RootRouter />
+            </ThemeProvider>
+          </SocketProvider>
         </PingsProvider>
       </LocationProvider>
     </AuthProvider>

@@ -39,6 +39,7 @@ interface MemoryOtpRecord {
 }
 
 const inMemoryUsers = new Map<string, UserProfile>(); // keyed by userId
+const inMemoryPushTokens = new Map<string, string[]>();
 const inMemoryUsersByPhone = new Map<string, string>(); // phone -> userId
 const inMemoryOtps = new Map<string, MemoryOtpRecord>();
 
@@ -68,6 +69,9 @@ function toUserProfile(doc: any): UserProfile {
     avatar: doc.avatar || '',
     upiId: doc.upiId || '',
     building: doc.building || '',
+    lastSeenAt: doc.lastSeenAt || null,
+    blockedUserIds: Array.isArray(doc.blockedUserIds) ? doc.blockedUserIds.map(String) : [],
+    readReceipts: doc.readReceipts !== false,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -283,6 +287,70 @@ export class AuthService {
     return user;
   }
 
+  // ---------- block list, read receipts, push tokens ----------
+
+  static async getBlocked(userId: string): Promise<string[]> {
+    return (await this.getUserById(userId))?.blockedUserIds || [];
+  }
+
+  /** True when `blockerId` has blocked `targetId`. */
+  static async hasBlocked(blockerId: string, targetId: string): Promise<boolean> {
+    return (await this.getBlocked(blockerId)).includes(targetId);
+  }
+
+  static async setBlocked(userId: string, targetId: string, blocked: boolean): Promise<void> {
+    const mem = inMemoryUsers.get(userId);
+    if (mem) {
+      const set = new Set(mem.blockedUserIds || []);
+      blocked ? set.add(targetId) : set.delete(targetId);
+      mem.blockedUserIds = Array.from(set);
+    }
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
+      await UserModel.updateOne(
+        { _id: userId },
+        blocked ? { $addToSet: { blockedUserIds: targetId } } : { $pull: { blockedUserIds: targetId } }
+      );
+    }
+  }
+
+  static async readReceiptsOn(userId: string): Promise<boolean> {
+    return (await this.getUserById(userId))?.readReceipts !== false;
+  }
+
+  static async addPushToken(userId: string, token: string): Promise<void> {
+    const list = new Set(inMemoryPushTokens.get(userId) || []);
+    list.add(token);
+    inMemoryPushTokens.set(userId, Array.from(list));
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
+      // a device token belongs to one account at a time
+      await UserModel.updateMany({ pushTokens: token, _id: { $ne: userId } }, { $pull: { pushTokens: token } });
+      await UserModel.updateOne({ _id: userId }, { $addToSet: { pushTokens: token } });
+    }
+  }
+
+  static async removePushToken(userId: string, token: string): Promise<void> {
+    inMemoryPushTokens.set(userId, (inMemoryPushTokens.get(userId) || []).filter((t) => t !== token));
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
+      await UserModel.updateOne({ _id: userId }, { $pull: { pushTokens: token } });
+    }
+  }
+
+  static async getPushTokens(userId: string): Promise<string[]> {
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
+      const doc: any = await UserModel.findById(userId).select('pushTokens').lean();
+      return Array.isArray(doc?.pushTokens) ? doc.pushTokens : [];
+    }
+    return inMemoryPushTokens.get(userId) || [];
+  }
+
+  static async setLastSeen(userId: string, at: Date): Promise<void> {
+    const mem = inMemoryUsers.get(userId);
+    if (mem) mem.lastSeenAt = at;
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
+      await UserModel.updateOne({ _id: userId }, { $set: { lastSeenAt: at } }).catch(() => {});
+    }
+  }
+
   static async getUserById(userId: string): Promise<UserProfile | null> {
     if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
       const doc = await UserModel.findById(userId).lean();
@@ -316,6 +384,10 @@ export class AuthService {
         throw new AuthHttpError(400, 'UPI ID / payment handle cannot exceed 80 characters.');
       }
       update.upiId = cleanUpi;
+    }
+
+    if (dto.readReceipts !== undefined) {
+      update.readReceipts = Boolean(dto.readReceipts);
     }
 
     if (dto.building !== undefined) {

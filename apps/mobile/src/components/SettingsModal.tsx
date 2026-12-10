@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Image, Switch, Linking, AppState } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { usePings } from '../context/PingsContext';
 import { useLocation } from '../context/LocationContext';
@@ -9,6 +9,7 @@ import { MIN_TOUCH, R, SP, TYPE, cardStyle } from '../theme/spacing';
 import { Sheet, SheetLabel } from './Sheet';
 import { SettingsIcon, LightningIcon } from './AppIcons';
 import { API_BASE_URL } from '../services/api';
+import { getPermissionState, requestPermission, registerForPush, unregisterPush } from '../services/push';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -26,7 +27,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { themeMode, setThemeMode, colors, isDark } = useTheme();
   const { seedDemo, refreshPings, pings } = usePings();
   const { addressName, refreshLocation } = useLocation();
-  const { user, hasName, signOut } = useAuth();
+  const { user, hasName, signOut, updateProfile } = useAuth();
+  const [perm, setPerm] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
+  const [savingReceipts, setSavingReceipts] = useState(false);
+  const readReceiptsOn = user?.readReceipts !== false;
+
+  const refreshPerm = useCallback(() => {
+    getPermissionState().then(setPerm);
+  }, []);
+  useEffect(() => {
+    if (!visible) return;
+    refreshPerm();
+    const sub = AppState.addEventListener('change', (st) => st === 'active' && refreshPerm());
+    return () => sub.remove();
+  }, [visible, refreshPerm]);
+
+  const toggleReceipts = async (next: boolean) => {
+    setSavingReceipts(true);
+    try {
+      await updateProfile({ readReceipts: next });
+    } catch {
+      /* keep previous value */
+    }
+    setSavingReceipts(false);
+  };
+
+  const onNotificationsPress = async () => {
+    if (perm === 'denied') return void Linking.openSettings();
+    if (await requestPermission()) await registerForPush();
+    refreshPerm();
+  };
 
   const handleSeed = async () => {
     await seedDemo();
@@ -141,6 +171,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {renderThemeCard('light')}
       </View>
 
+      <SheetLabel>Privacy</SheetLabel>
+      <View style={[styles.actionCard, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>Read receipts</Text>
+          <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
+            When off, others can't see when you've read their messages, and you won't see blue ticks from them.
+          </Text>
+        </View>
+        <Switch
+          value={readReceiptsOn}
+          disabled={savingReceipts}
+          onValueChange={toggleReceipts}
+          trackColor={{ false: colors.surfaceBorder, true: colors.primaryAccent }}
+          thumbColor={colors.surface}
+          accessibilityLabel="Read receipts"
+        />
+      </View>
+
+      <SheetLabel>Notifications</SheetLabel>
+      <TouchableOpacity
+        style={[styles.actionCard, { backgroundColor: colors.surfaceLight, borderColor: colors.surfaceBorder }]}
+        onPress={onNotificationsPress}
+        disabled={perm === 'granted'}
+        activeOpacity={0.75}
+        accessibilityRole="button"
+      >
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>Message notifications</Text>
+          <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
+            {perm === 'granted' ? 'On' : perm === 'denied' ? 'Blocked in system settings' : 'Not enabled yet'}
+          </Text>
+        </View>
+        {perm !== 'granted' && (
+          <Text style={[styles.actionArrow, { color: colors.accentText }]}>
+            {perm === 'denied' ? 'Open settings ➤' : 'Enable ➤'}
+          </Text>
+        )}
+      </TouchableOpacity>
+
       <SheetLabel>Testing &amp; demo controls</SheetLabel>
       {renderAction(
         <LightningIcon size={18} color={isDark ? colors.textPrimary : colors.accentText} />,
@@ -186,6 +255,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ]}
         onPress={async () => {
           onClose();
+          await unregisterPush();
           await signOut();
         }}
         activeOpacity={0.75}

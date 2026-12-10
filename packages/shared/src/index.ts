@@ -68,6 +68,11 @@ export interface UserProfile {
   avatar?: string;
   upiId?: string;
   building?: string;
+  lastSeenAt?: string | Date | null;
+  /** Users this user has blocked (own profile only). */
+  blockedUserIds?: string[];
+  /** Default true. When false: no read receipts sent and no blue ticks shown. */
+  readReceipts?: boolean;
   createdAt?: string | Date;
   updatedAt?: string | Date;
 }
@@ -92,6 +97,7 @@ export interface UpdateProfileDTO {
   avatar?: string;
   upiId?: string;
   building?: string;
+  readReceipts?: boolean;
 }
 
 export interface Ping {
@@ -129,6 +135,12 @@ export interface PairRequest {
   status: PairRequestStatus;
   isDemo?: boolean;
   message?: string;
+  cart?: UserCart[];
+  cartLocked?: boolean;
+  expiresAt?: string | Date | null;
+  deliveredAt?: string | Date | null;
+  cancelledAt?: string | Date | null;
+  cancelledBy?: string | null;
   unseenMessageCount?: number;
   isRequestSeen?: boolean;
   lastMessageAt?: string | Date;
@@ -137,6 +149,59 @@ export interface PairRequest {
   updatedAt?: string | Date;
 }
 
+export type MessageStatus = 'sent' | 'delivered' | 'read';
+export type MessageType = 'text' | 'items' | 'location' | 'upi' | 'status' | 'system' | 'split';
+
+export interface ChatItem {
+  name: string;
+  qty: number;
+  price: number;
+}
+export interface ItemsPayload {
+  items: ChatItem[];
+  total: number;
+}
+export interface LocationPayload {
+  label: string;
+  lat: number;
+  lng: number;
+}
+export type UpiPaymentStatus = 'pending' | 'paid' | 'received';
+export interface UpiPayload {
+  amount: number;
+  upiId: string;
+  payeeName: string;
+  /** Missing on older cards: treat as 'pending'. */
+  status?: UpiPaymentStatus;
+  paidAt?: string | Date | null;
+  receivedAt?: string | Date | null;
+}
+export type PoolStage = 'paired' | 'items' | 'ordered' | 'delivered';
+export interface StatusPayload {
+  stage: PoolStage;
+  text: string;
+}
+export interface SplitShare {
+  userId: string;
+  name: string;
+  subtotal: number;
+  handlingShare: number;
+  total: number;
+}
+export interface SplitPayload {
+  shares: SplitShare[];
+  subtotal: number;
+  handlingFee: number;
+  total: number;
+}
+export type MessagePayload =
+  | ItemsPayload
+  | LocationPayload
+  | UpiPayload
+  | StatusPayload
+  | SplitPayload
+  | Record<string, unknown>;
+
 export interface ChatMessage {
   id: string;
   pairRequestId: string;
@@ -144,6 +209,173 @@ export interface ChatMessage {
   senderName: string;
   text: string;
   createdAt: string | Date;
+  /** Client generated id; makes retries idempotent. Missing on legacy messages. */
+  clientId?: string;
+  /** Missing on legacy messages: treat as 'text'. */
+  type?: MessageType;
+  payload?: MessagePayload | null;
+  /** Id of the message being replied to. */
+  replyTo?: string | null;
+  /** Missing on legacy messages: treat as 'read'. */
+  status?: MessageStatus;
+  deliveredAt?: string | Date | null;
+  readAt?: string | Date | null;
+  deletedAt?: string | Date | null;
+}
+
+export type ReportReason = 'spam' | 'abusive' | 'scam' | 'other';
+export const REPORT_REASONS: ReportReason[] = ['spam', 'abusive', 'scam', 'other'];
+
+/** Full-history totals for a pair, computed server-side. */
+export interface PairSummary {
+  cartTotal: number;
+  itemCount: number;
+  stage: PoolStage;
+  perUser: Array<{ userId: string; itemsTotal: number }>;
+  split: SplitPayload;
+  /** True when totals come from the shared cart rather than legacy items cards. */
+  fromCart?: boolean;
+  /** When the pool closes if no order is placed (absent on old pairs). */
+  expiresAt?: string | Date | null;
+  deliveredAt?: string | Date | null;
+  cancelledAt?: string | Date | null;
+  cancelledByName?: string | null;
+  /** The viewer already rated the partner for this pool. */
+  ratedByMe?: boolean;
+  /** The viewer's estimated saving from the current cart. */
+  mySavings?: UserSavings | null;
+  /** Whether the requesting user muted this chat. */
+  muted: boolean;
+  /** Whether the requesting user blocked the partner. */
+  blockedByMe: boolean;
+}
+
+export const CHAT_LIMITS = {
+  maxTextLength: 2000,
+  maxItems: 20,
+  maxItemNameLength: 80,
+  maxLabelLength: 200,
+  pageSize: 30,
+  maxPageSize: 100,
+} as const;
+
+/** Total handling fee (INR) shared equally between the two people in a pool. */
+export const SPLIT_HANDLING_FEE = 12;
+
+export const SOCKET_EVENTS = {
+  messageSend: 'message:send',
+  messageNew: 'message:new',
+  messageStatus: 'message:status',
+  messageDelete: 'message:delete',
+  typingStart: 'typing:start',
+  typingStop: 'typing:stop',
+  chatRead: 'chat:read',
+  presenceUpdate: 'presence:update',
+  presenceGet: 'presence:get',
+  cartUpdate: 'cart:update',
+  messageUpdate: 'message:update',
+} as const;
+
+export interface MessageUpdateEvent {
+  pairId: string;
+  messageId: string;
+  payload: MessagePayload;
+}
+
+export interface CartUpdateEvent {
+  pairId: string;
+  cart: PairCartState;
+}
+
+export interface MessageSendRequest {
+  pairId: string;
+  clientId: string;
+  type?: MessageType;
+  text?: string;
+  payload?: MessagePayload | null;
+  replyTo?: string | null;
+}
+export type MessageSendAck =
+  | { ok: true; message: ChatMessage }
+  | { ok: false; error: string };
+export interface MessageStatusEvent {
+  pairId: string;
+  messageIds: string[];
+  status: MessageStatus;
+  at: string | Date;
+}
+export interface MessageDeleteEvent {
+  pairId: string;
+  messageId: string;
+  deletedAt: string | Date;
+}
+export interface TypingEvent {
+  pairId: string;
+  userId?: string;
+}
+export interface ChatReadRequest {
+  pairId: string;
+  upToMessageId: string;
+}
+export interface PresenceUpdate {
+  userId: string;
+  online: boolean;
+  lastSeenAt?: string | Date | null;
+}
+
+/** Legacy messages carry no type/status; normalise them. */
+export function normalizeMessage(m: ChatMessage): ChatMessage {
+  return {
+    ...m,
+    type: m.type || 'text',
+    status: m.status || 'read',
+    payload: m.payload ?? null,
+    replyTo: m.replyTo ?? null,
+  };
+}
+
+/**
+ * Split bill: adds up the items cards of both users plus an equal share of the handling fee.
+ * Used by both the app and the server so totals always agree.
+ */
+export function calculateSplit(
+  messages: Array<Pick<ChatMessage, 'senderId' | 'senderName' | 'type' | 'payload' | 'deletedAt'>>,
+  userIds: [string, string],
+  names: Record<string, string> = {}
+): SplitPayload {
+  const subtotals: Record<string, number> = { [userIds[0]]: 0, [userIds[1]]: 0 };
+  for (const m of messages) {
+    if (m.type !== 'items' || m.deletedAt || !(m.senderId in subtotals)) continue;
+    const items = (m.payload as ItemsPayload | null)?.items || [];
+    for (const it of items) subtotals[m.senderId] += (Number(it.qty) || 0) * (Number(it.price) || 0);
+  }
+  const share = Math.round((SPLIT_HANDLING_FEE / 2) * 100) / 100;
+  const shares: SplitShare[] = userIds.map((id) => ({
+    userId: id,
+    name: names[id] || '',
+    subtotal: Math.round(subtotals[id] * 100) / 100,
+    handlingShare: share,
+    total: Math.round((subtotals[id] + share) * 100) / 100,
+  }));
+  const subtotal = shares.reduce((a, s) => a + s.subtotal, 0);
+  return { shares, subtotal, handlingFee: SPLIT_HANDLING_FEE, total: subtotal + SPLIT_HANDLING_FEE };
+}
+
+/** Pool stage derived from the latest status message and whether an items card exists. */
+export function derivePoolStage(
+  messages: Array<Pick<ChatMessage, 'type' | 'payload' | 'deletedAt'>>
+): PoolStage {
+  const order: PoolStage[] = ['paired', 'items', 'ordered', 'delivered'];
+  let idx = 0;
+  for (const m of messages) {
+    if (m.deletedAt) continue;
+    if (m.type === 'items') idx = Math.max(idx, 1);
+    if (m.type === 'status') {
+      const i = order.indexOf((m.payload as StatusPayload | null)?.stage as PoolStage);
+      if (i >= 0) idx = Math.max(idx, i);
+    }
+  }
+  return order[idx];
 }
 
 export interface CreatePingDTO {
@@ -185,3 +417,171 @@ export const APP_CONFIG = {
   defaultRadiusMeters: 100,
   defaultPingDurationMinutes: 45,
 };
+
+
+// ---------- shared cart ----------
+
+export interface CartItem {
+  id: string;
+  name: string;
+  qty: number;
+  price: number;
+}
+export interface UserCart {
+  userId: string;
+  items: CartItem[];
+  updatedAt?: string | Date;
+}
+export const CART_LIMITS = {
+  maxItems: 30,
+  maxNameLength: 60,
+  minQty: 1,
+  maxQty: 99,
+  maxPrice: 100000,
+} as const;
+
+export interface CartCalc {
+  perUser: Array<{ userId: string; subtotal: number; itemCount: number }>;
+  /** Sum of both subtotals (before the handling fee). */
+  total: number;
+  itemCount: number;
+  handlingFee: number;
+  handlingShare: number;
+  grandTotal: number;
+  freeThreshold: number;
+  /** 0 to 1 */
+  freeProgress: number;
+  remainingForFree: number;
+  isFree: boolean;
+}
+export interface PairCartState {
+  carts: UserCart[];
+  locked: boolean;
+  calc: CartCalc;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Subtotals, combined total, item count, handling fee share and free-delivery progress. */
+export function calculateCart(
+  carts: UserCart[] | undefined | null,
+  userIds: [string, string],
+  freeThreshold: number
+): CartCalc {
+  const perUser = userIds.map((userId) => {
+    const items = (carts || []).find((c) => c.userId === userId)?.items || [];
+    return {
+      userId,
+      subtotal: r2(items.reduce((a, i) => a + (Number(i.qty) || 0) * (Number(i.price) || 0), 0)),
+      itemCount: items.reduce((a, i) => a + (Number(i.qty) || 0), 0),
+    };
+  });
+  const total = r2(perUser.reduce((a, u) => a + u.subtotal, 0));
+  const handlingShare = r2(SPLIT_HANDLING_FEE / 2);
+  const threshold = Math.max(0, freeThreshold || 0);
+  return {
+    perUser,
+    total,
+    itemCount: perUser.reduce((a, u) => a + u.itemCount, 0),
+    handlingFee: SPLIT_HANDLING_FEE,
+    handlingShare,
+    grandTotal: r2(total + SPLIT_HANDLING_FEE),
+    freeThreshold: threshold,
+    freeProgress: threshold > 0 ? Math.min(1, total / threshold) : 1,
+    remainingForFree: Math.max(0, r2(threshold - total)),
+    isFree: threshold > 0 && total >= threshold,
+  };
+}
+
+/** Split bill from the cart. Reuses calculateSplit by presenting each user's cart as one items message. */
+export function calculateSplitFromCart(
+  carts: UserCart[] | undefined | null,
+  userIds: [string, string],
+  names: Record<string, string> = {}
+): SplitPayload {
+  const pseudo = userIds.map((userId) => {
+    const items = (carts || []).find((c) => c.userId === userId)?.items || [];
+    return {
+      senderId: userId,
+      senderName: names[userId] || '',
+      type: 'items' as MessageType,
+      payload: { items: items.map((i) => ({ name: i.name, qty: i.qty, price: i.price })), total: 0 } as ItemsPayload,
+      deletedAt: null,
+    };
+  });
+  return calculateSplit(pseudo, userIds, names);
+}
+
+// ---------- quick replies ----------
+
+const QUICK_REPLIES_BY_STAGE: Record<PoolStage, string[]> = {
+  paired: ['Hi', 'Want to combine carts?', 'What are you ordering?'],
+  items: ['Which gate?', "I'll pay via UPI", 'Share your drop-off point'],
+  ordered: ['Where are you?', 'Reached', 'Thanks!'],
+  delivered: ['Thanks!', 'See you next time'],
+};
+
+/**
+ * Suggested replies for the current pool stage. Replies that already appear in the last 5 messages
+ * are hidden. Returns at most 3.
+ */
+export function getQuickReplies(stage: PoolStage, recentTexts: string[]): string[] {
+  const used = new Set(recentTexts.slice(-5).map((t) => (t || '').trim().toLowerCase()));
+  return (QUICK_REPLIES_BY_STAGE[stage] || []).filter((r) => !used.has(r.toLowerCase())).slice(0, 3);
+}
+
+// ---------- savings, ratings, pool lifetime ----------
+
+/** What a person would typically pay in delivery charges ordering alone (INR). */
+export const SOLO_DELIVERY_FEE = 35;
+/** Minutes a pool stays open after acceptance, unless the order is placed. */
+export const POOL_DURATION_MINUTES = 60;
+export const RATING_LIMITS = { minStars: 1, maxStars: 5, maxComment: 140 } as const;
+
+export interface UserSavings {
+  userId: string;
+  deliverySaved: number;
+  handlingSaved: number;
+  total: number;
+}
+
+/**
+ * Estimated saving per user. Delivery: the pooled cart got free delivery but this person's own items alone
+ * would not have. Handling: they pay half of SPLIT_HANDLING_FEE instead of all of it (needs both carts non-empty).
+ */
+export function calculateSavings(cart: { carts?: UserCart[]; calc: CartCalc }): UserSavings[] {
+  const { calc } = cart;
+  const bothHaveItems = calc.perUser.length === 2 && calc.perUser.every((u) => u.subtotal > 0);
+  return calc.perUser.map((u) => {
+    const deliverySaved = u.subtotal > 0 && calc.isFree && u.subtotal < calc.freeThreshold ? SOLO_DELIVERY_FEE : 0;
+    const handlingSaved = u.subtotal > 0 && bothHaveItems ? r2(SPLIT_HANDLING_FEE - SPLIT_HANDLING_FEE / 2) : 0;
+    return { userId: u.userId, deliverySaved, handlingSaved, total: r2(deliverySaved + handlingSaved) };
+  });
+}
+
+export interface RatingEntry {
+  stars: number;
+  comment: string;
+  raterFirstName: string;
+  createdAt: string | Date;
+}
+/** Public neighbour profile. Never contains phone, email, push tokens or block lists. */
+export interface NeighbourProfile {
+  id: string;
+  name: string;
+  avatar?: string;
+  platform?: Platform;
+  ratingAvg: number;
+  ratingCount: number;
+  pairsCompleted: number;
+  phoneVerified: boolean;
+  memberSince: string | Date | null;
+  recentRatings: RatingEntry[];
+}
+export interface UserStats {
+  savedThisMonth: number;
+  totalSaved: number;
+  pairsCompleted: number;
+  ratingAvg: number;
+  ratingCount: number;
+}

@@ -8,7 +8,17 @@ const ChatMessageSchema = new Schema(
     pairRequestId: { type: Schema.Types.Mixed, required: true, index: true },
     senderId: { type: String, required: true },
     senderName: { type: String, required: true },
-    text: { type: String, required: true },
+    text: { type: String, default: '' },
+    clientId: { type: String },
+    type: { type: String, enum: ['text', 'items', 'location', 'upi', 'status', 'system', 'split'], default: 'text' },
+    payload: { type: Schema.Types.Mixed, default: null },
+    replyTo: { type: String, default: null },
+    status: { type: String, enum: ['sent', 'delivered', 'read'], default: 'sent' },
+    deliveredAt: { type: Date, default: null },
+    readAt: { type: Date, default: null },
+    deletedAt: { type: Date, default: null },
+    /** Stored but never delivered: the recipient had blocked the sender. */
+    suppressed: { type: Boolean, default: false },
   },
   {
     timestamps: true,
@@ -21,6 +31,12 @@ const ChatMessageSchema = new Schema(
       },
     },
   }
+);
+
+ChatMessageSchema.index({ pairRequestId: 1, createdAt: 1 });
+ChatMessageSchema.index(
+  { pairRequestId: 1, clientId: 1 },
+  { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } }
 );
 
 export const ChatMessageModel = mongoose.model<ChatMessageDocument>('ChatMessage', ChatMessageSchema);

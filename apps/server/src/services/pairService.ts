@@ -1,14 +1,14 @@
 import mongoose from 'mongoose';
-import { PairRequest, PairRequestStatus, Platform, ChatMessage } from '@bulkup/shared';
+import { PairRequest, PairRequestStatus, Platform, ChatMessage, CartItem, UserCart, POOL_DURATION_MINUTES } from '@bulkup/shared';
 import { PairRequestModel } from '../models/PairRequest';
 import { ChatMessageModel } from '../models/ChatMessage';
 import { PingModel } from '../models/Ping';
 import { isMongoConnected } from '../config/db';
 import { SocketService } from './socketService';
+import { ChatService, chatMemory } from './chatService';
 import crypto from 'crypto';
 
 let inMemoryPairRequests: any[] = [];
-let inMemoryChatMessages: ChatMessage[] = [];
 let onPingPairedCallback: ((pingId: string) => void) | null = null;
 
 function sanitizeUserKey(userId: string): string {
@@ -18,7 +18,7 @@ function sanitizeUserKey(userId: string): string {
 function enrichPairForUser(
   rawDoc: any,
   userId: string,
-  pairMessages: Array<{ senderId: string; createdAt: string | Date }>
+  pairMessages: Array<{ senderId: string; createdAt: string | Date; suppressed?: boolean }>
 ): PairRequest {
   const userKey = sanitizeUserKey(userId);
   const lastReadRaw = rawDoc.lastReadAtByUser?.[userKey] || rawDoc.lastReadAtByUser?.[userId];
@@ -29,6 +29,7 @@ function enrichPairForUser(
   let lastMessageSenderId: string | undefined;
 
   for (const m of pairMessages) {
+    if (m.suppressed && m.senderId !== userId) continue;
     const msgTime = new Date(m.createdAt).getTime();
     if (!lastMessageAt || msgTime >= new Date(lastMessageAt).getTime()) {
       lastMessageAt = m.createdAt;
@@ -50,6 +51,7 @@ function enrichPairForUser(
   cleaned.pingId = rawDoc.pingId?.toString?.() || rawDoc.pingId;
   delete cleaned._id;
   delete cleaned.__v;
+  delete cleaned.mutedBy;
   delete cleaned.lastReadAtByUser;
   delete cleaned.requestSeenByUser;
 
@@ -203,19 +205,19 @@ export class PairService {
           .lean();
 
         const pairIds = docs.map((d: any) => d._id.toString());
-        const msgsByPair = new Map<string, Array<{ senderId: string; createdAt: Date }>>();
+        const msgsByPair = new Map<string, Array<{ senderId: string; createdAt: Date; suppressed?: boolean }>>();
 
         if (pairIds.length > 0) {
           const allMsgs = await ChatMessageModel.find({
             pairRequestId: { $in: pairIds },
           })
-            .select('pairRequestId senderId createdAt')
+            .select('pairRequestId senderId createdAt suppressed')
             .lean();
 
           for (const m of allMsgs as any[]) {
             const pid = String(m.pairRequestId);
             const arr = msgsByPair.get(pid) || [];
-            arr.push({ senderId: m.senderId, createdAt: m.createdAt });
+            arr.push({ senderId: m.senderId, createdAt: m.createdAt, suppressed: m.suppressed });
             msgsByPair.set(pid, arr);
           }
         }
@@ -234,7 +236,7 @@ export class PairService {
         enrichPairForUser(
           r,
           userId,
-          inMemoryChatMessages.filter((m) => m.pairRequestId === r.id)
+          chatMemory.filter((m) => m.pairRequestId === r.id)
         )
       );
   }
@@ -321,6 +323,7 @@ export class PairService {
     const memReq = inMemoryPairRequests.find((r) => r.id === requestId);
     if (memReq) {
       memReq.status = status;
+      if (status === 'accepted') memReq.expiresAt = new Date(now.getTime() + POOL_DURATION_MINUTES * 60_000);
       memReq.updatedAt = now;
       memReq.requestSeenByUser = { ...(memReq.requestSeenByUser || {}), [actorKey]: now };
     }
@@ -335,6 +338,7 @@ export class PairService {
             $set: {
               status,
               updatedAt: now,
+              ...(status === 'accepted' ? { expiresAt: new Date(now.getTime() + POOL_DURATION_MINUTES * 60_000) } : {}),
               [`requestSeenByUser.${actorKey}`]: now,
             },
           },
@@ -378,98 +382,196 @@ export class PairService {
     return result;
   }
 
+  static async isMutedBy(pairId: string, userId: string): Promise<boolean> {
+    const pair: any = await this.getById(pairId);
+    return Array.isArray(pair?.mutedBy) && pair.mutedBy.includes(userId);
+  }
+
+  static async setMuted(pairId: string, userId: string, muted: boolean): Promise<boolean> {
+    const pair = await this.getById(pairId);
+    if (!pair || (pair.requesterId !== userId && pair.targetUserId !== userId)) return false;
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem) {
+      const set = new Set<string>(mem.mutedBy || []);
+      muted ? set.add(userId) : set.delete(userId);
+      mem.mutedBy = Array.from(set);
+    }
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+      await PairRequestModel.updateOne(
+        { _id: pairId },
+        muted ? { $addToSet: { mutedBy: userId } } : { $pull: { mutedBy: userId } }
+      ).catch((err) => console.error('[PairService] setMuted error:', err));
+    }
+    return true;
+  }
+
+  // ---------- shared cart storage ----------
+
+  static async getCartData(pairId: string): Promise<{ carts: UserCart[]; locked: boolean } | null> {
+    const pair: any = await this.getById(pairId);
+    if (!pair) return null;
+    const carts: UserCart[] = (pair.cart || []).map((c: any) => ({
+      userId: c.userId,
+      items: (c.items || []).map((i: any) => ({ id: i.id, name: i.name, qty: i.qty, price: i.price })),
+      updatedAt: c.updatedAt,
+    }));
+    return { carts, locked: Boolean(pair.cartLocked) };
+  }
+
   /**
-   * Send a chat message within a pair
+   * Replace one user's own items. Returns 'locked' if the cart is locked.
+   * Mongo is the source of truth when connected; the in-memory copy (kept for every pair) is mirrored.
+   */
+  static async setUserCart(pairId: string, userId: string, items: CartItem[]): Promise<'ok' | 'locked' | 'missing'> {
+    const now = new Date();
+    const mirror = () => {
+      const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+      if (!mem) return;
+      mem.cart = mem.cart || [];
+      const mine = mem.cart.find((c: any) => c.userId === userId);
+      if (mine) {
+        mine.items = items;
+        mine.updatedAt = now;
+      } else mem.cart.push({ userId, items, updatedAt: now });
+    };
+
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId) && (await PairRequestModel.exists({ _id: pairId }))) {
+      const replaced = await PairRequestModel.updateOne(
+        { _id: pairId, cartLocked: { $ne: true }, 'cart.userId': userId },
+        { $set: { 'cart.$.items': items, 'cart.$.updatedAt': now } }
+      );
+      if (!replaced.matchedCount) {
+        const pushed = await PairRequestModel.updateOne(
+          { _id: pairId, cartLocked: { $ne: true }, 'cart.userId': { $ne: userId } },
+          { $push: { cart: { userId, items, updatedAt: now } } }
+        );
+        if (!pushed.matchedCount) return 'locked';
+      }
+      mirror();
+      return 'ok';
+    }
+
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (!mem) return 'missing';
+    if (mem.cartLocked) return 'locked';
+    mirror();
+    return 'ok';
+  }
+
+  /** Stamp the delivery time once (idempotent). Returns true the first time. */
+  static async markDelivered(pairId: string): Promise<boolean> {
+    const now = new Date();
+    let first = false;
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+      const r = await PairRequestModel.updateOne({ _id: pairId, deliveredAt: null }, { $set: { deliveredAt: now } });
+      first = r.modifiedCount > 0;
+    }
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem && !mem.deliveredAt) {
+      mem.deliveredAt = now;
+      first = first || !isMongoConnected();
+    }
+    return first;
+  }
+
+  /**
+   * Leave the pool: lock the cart and mark the pair cancelled (status 'declined', the value the app already
+   * uses for a pair that is not going ahead) with cancelledAt/cancelledBy so a leave can be told apart.
+   */
+  static async cancelPair(pairId: string, userId: string): Promise<boolean> {
+    const pair = await this.getById(pairId);
+    if (!pair || (pair.requesterId !== userId && pair.targetUserId !== userId)) return false;
+    const now = new Date();
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem) Object.assign(mem, { status: 'declined', cancelledAt: now, cancelledBy: userId, cartLocked: true, updatedAt: now });
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+      await PairRequestModel.updateOne(
+        { _id: pairId },
+        { $set: { status: 'declined', cancelledAt: now, cancelledBy: userId, cartLocked: true } }
+      ).catch((err) => console.error('[PairService] cancelPair error:', err));
+    }
+    const updated: any = await this.getById(pairId);
+    if (updated) {
+      SocketService.emitPairEvent('pair:updated', enrichPairForUser(updated, pair.requesterId, []));
+    }
+    return true;
+  }
+
+  static async lockCart(pairId: string): Promise<void> {
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem) mem.cartLocked = true;
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+      await PairRequestModel.updateOne({ _id: pairId }, { $set: { cartLocked: true } }).catch((err) =>
+        console.error('[PairService] lockCart error:', err)
+      );
+    }
+  }
+
+  /** Delivered pairs the user belongs to (for savings stats). */
+  static async listDeliveredPairs(userId: string): Promise<any[]> {
+    const mine = (p: any) => p.requesterId === userId || p.targetUserId === userId;
+    const byId = new Map<string, any>();
+    // the in-memory copy exists for every pair; Mongo (when connected) wins on conflict
+    for (const p of inMemoryPairRequests) if (mine(p) && p.deliveredAt) byId.set(p.id, p);
+    if (isMongoConnected()) {
+      const docs = await PairRequestModel.find({
+        $or: [{ requesterId: userId }, { targetUserId: userId }],
+        deliveredAt: { $ne: null },
+      }).lean();
+      for (const d of docs as any[]) byId.set(d._id.toString(), { ...d, id: d._id.toString() });
+    }
+    return Array.from(byId.values());
+  }
+
+
+  /**
+   * Lightweight membership list used by realtime code: every pair the user belongs to.
+   */
+  static async listPairsLite(
+    userId: string
+  ): Promise<Array<{ id: string; requesterId: string; targetUserId: string; isDemo?: boolean }>> {
+    if (isMongoConnected()) {
+      try {
+        const docs = await PairRequestModel.find({
+          $or: [{ requesterId: userId }, { targetUserId: userId }],
+        })
+          .select('requesterId targetUserId isDemo')
+          .lean();
+        return docs.map((d: any) => ({
+          id: d._id.toString(),
+          requesterId: d.requesterId,
+          targetUserId: d.targetUserId,
+          isDemo: d.isDemo,
+        }));
+      } catch (err) {
+        console.error('[PairService] listPairsLite error:', err);
+      }
+    }
+    return inMemoryPairRequests
+      .filter((r) => r.requesterId === userId || r.targetUserId === userId)
+      .map((r) => ({ id: r.id, requesterId: r.requesterId, targetUserId: r.targetUserId, isDemo: r.isDemo }));
+  }
+
+  /**
+   * Send a plain text chat message. Kept for existing callers; all logic lives in ChatService.
    */
   static async sendMessage(params: {
     pairRequestId: string;
     senderId: string;
     senderName: string;
     text: string;
+    clientId?: string;
   }): Promise<ChatMessage> {
-    const msgData: any = {
-      pairRequestId: params.pairRequestId,
-      senderId: params.senderId,
-      senderName: params.senderName,
-      text: params.text,
-      createdAt: new Date(),
-    };
-
-    let createdId: string = crypto.randomUUID();
-
-    if (isMongoConnected()) {
-      try {
-        const doc = await ChatMessageModel.create(msgData);
-        createdId = doc._id.toString();
-      } catch (err) {
-        console.error('[PairService] Mongo error sending message:', err);
-      }
-    }
-
-    const memoryMsg: ChatMessage = {
-      ...msgData,
-      id: createdId,
-    };
-    inMemoryChatMessages.push(memoryMsg);
-
-    // Simulate realistic peer reply ONLY for demo bot pairs when the real user sends a message
-    const pairReq = await PairService.getById(params.pairRequestId);
-    SocketService.emitChatMessage(memoryMsg, pairReq);
-
-    if (pairReq?.isDemo) {
-      const peerId = pairReq.requesterId === params.senderId ? pairReq.targetUserId : pairReq.requesterId;
-      const peerName =
-        pairReq.requesterId === params.senderId ? (pairReq.targetUserName || 'Partner') : pairReq.requesterName;
-
-      // Only reply if the sender is the human requester, not the demo bot itself
-      if (params.senderId === pairReq.requesterId && peerId !== params.senderId) {
-        setTimeout(async () => {
-          try {
-            const lower = params.text.toLowerCase();
-            let chosenReply = `Got it! Adding that to our ${pairReq.platform.toUpperCase()} cart now. Let me know if you need anything else! 🙌`;
-
-            if (lower.includes('flat') || lower.includes('tower') || lower.includes('door') || lower.includes('drop')) {
-              chosenReply = `Noted! I will ask the delivery rider to deliver to your door/flat as well once it arrives. 📍`;
-            } else if (lower.includes('upi') || lower.includes('pay') || lower.includes('₹') || lower.includes('split')) {
-              chosenReply = `Received payment details! I'll complete checkout right away. Saved on delivery fee! 🎉`;
-            } else if (lower.includes('milk') || lower.includes('bread') || lower.includes('eggs') || lower.includes('chips')) {
-              chosenReply = `Added to cart! That brings our total right to the free delivery threshold. Placed order! 🚀`;
-            }
-
-            await PairService.sendMessage({
-              pairRequestId: params.pairRequestId,
-              senderId: peerId,
-              senderName: peerName,
-              text: chosenReply,
-            });
-          } catch (e) {
-            console.warn('Error in simulated reply:', e);
-          }
-        }, 2000);
-      }
-    }
-
-    return memoryMsg;
+    const res = await ChatService.send(
+      params.pairRequestId,
+      { id: params.senderId, name: params.senderName },
+      { type: 'text', text: params.text, clientId: params.clientId }
+    );
+    if (!res.ok) throw new Error(res.error);
+    return res.message;
   }
 
-  /**
-   * Get messages for a pair request
-   */
   static async getMessages(pairRequestId: string): Promise<ChatMessage[]> {
-    if (isMongoConnected()) {
-      try {
-        const docs = await ChatMessageModel.find({ pairRequestId })
-          .sort({ createdAt: 1 })
-          .lean();
-        return docs.map((doc: any) => ({
-          ...doc,
-          id: doc._id.toString(),
-        }));
-      } catch (err) {
-        console.error('[PairService] Mongo error fetching messages:', err);
-      }
-    }
-
-    return inMemoryChatMessages.filter((m) => m.pairRequestId === pairRequestId);
+    return (await ChatService.list(pairRequestId)).messages;
   }
 }

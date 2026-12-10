@@ -3,6 +3,14 @@ import Constants from 'expo-constants';
 import {
   AutoMatchResult,
   ChatMessage,
+  MessagePayload,
+  MessageType,
+  PairSummary,
+  NeighbourProfile,
+  UserStats,
+  PairCartState,
+  CartItem,
+  ReportReason,
   CreatePingDTO,
   MatchMode,
   PairRequest,
@@ -308,6 +316,232 @@ export const api = {
     } catch (err) {
       console.warn('[API] Could not send message:', err);
       return null;
+    }
+  },
+
+  /**
+   * Paged chat history: newest `limit` messages (ascending), optionally older than `before`.
+   */
+  async getMessagesPage(
+    pairRequestId: string,
+    opts: { limit?: number; before?: string } = {}
+  ): Promise<{ messages: ChatMessage[]; hasMore: boolean } | null> {
+    try {
+      const qs = new URLSearchParams();
+      qs.set('limit', String(opts.limit ?? 30));
+      if (opts.before) qs.set('before', opts.before);
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages?${qs.toString()}`, {
+        headers: authHeaders(),
+      });
+      const json = await parseJsonOrThrow<{ data?: ChatMessage[]; hasMore?: boolean }>(res);
+      return { messages: json.data || [], hasMore: Boolean(json.hasMore) };
+    } catch (err) {
+      console.warn('[API] Could not fetch message page:', err);
+      return null;
+    }
+  },
+
+  /**
+   * REST fallback for sending any message type; the same clientId makes retries idempotent.
+   * Throws on failure so callers can show "Tap to retry".
+   */
+  async sendChatMessage(
+    pairRequestId: string,
+    body: {
+      clientId: string;
+      type?: MessageType;
+      text?: string;
+      payload?: MessagePayload | null;
+      replyTo?: string | null;
+    }
+  ): Promise<ChatMessage> {
+    const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+    });
+    const json = await parseJsonOrThrow<{ data: ChatMessage }>(res);
+    return json.data;
+  },
+
+  async deleteChatMessage(pairRequestId: string, messageId: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages/${messageId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /** REST fallback of message:update (UPI payment status). */
+  async updateMessagePayload(pairRequestId: string, messageId: string, payload: { status: string }): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages/${messageId}`, {
+        method: 'PATCH',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ payload }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Could not update' };
+    }
+  },
+
+  async submitRating(pairRequestId: string, stars: number, comment: string): Promise<string | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/rating`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ stars, comment }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return null;
+    } catch (err: any) {
+      return err?.message || 'Could not send rating';
+    }
+  },
+
+  async getNeighbourProfile(userId: string): Promise<NeighbourProfile | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/users/${userId}/profile`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: NeighbourProfile }>(res);
+      return json.data;
+    } catch {
+      return null;
+    }
+  },
+
+  async getMyStats(): Promise<UserStats | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/users/me/stats`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: UserStats }>(res);
+      return json.data;
+    } catch {
+      return null;
+    }
+  },
+
+  async leavePool(pairRequestId: string): Promise<string | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/leave`, { method: 'POST', headers: authHeaders() });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return null;
+    } catch (err: any) {
+      return err?.message || 'Could not leave the pool';
+    }
+  },
+
+  async getCart(pairRequestId: string): Promise<PairCartState | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/cart`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: PairCartState }>(res);
+      return json.data;
+    } catch (err) {
+      console.warn('[API] Could not fetch cart:', err);
+      return null;
+    }
+  },
+
+  /** Replace the caller's own items. Returns the new cart, or an error message. */
+  async putCart(pairRequestId: string, items: CartItem[]): Promise<{ cart?: PairCartState; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/cart`, {
+        method: 'PUT',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ items }),
+      });
+      const json = await parseJsonOrThrow<{ data: PairCartState }>(res);
+      return { cart: json.data };
+    } catch (err: any) {
+      return { error: err?.message || 'Could not save items' };
+    }
+  },
+
+  async getSummary(pairRequestId: string): Promise<PairSummary | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/summary`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: PairSummary }>(res);
+      return json.data;
+    } catch (err) {
+      console.warn('[API] Could not fetch chat summary:', err);
+      return null;
+    }
+  },
+
+  async setMuted(pairRequestId: string, muted: boolean): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/mute`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ muted }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async setBlocked(userId: string, blocked: boolean): Promise<boolean> {
+    try {
+      const res = await fetch(
+        blocked ? `${API_BASE_URL}/api/users/block` : `${API_BASE_URL}/api/users/block/${encodeURIComponent(userId)}`,
+        {
+          method: blocked ? 'POST' : 'DELETE',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: blocked ? JSON.stringify({ userId }) : undefined,
+        }
+      );
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /** Returns null on success, otherwise an error message. */
+  async reportPair(pairRequestId: string, reason: ReportReason, note?: string): Promise<string | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/report`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ reason, note }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return null;
+    } catch (err: any) {
+      return err?.message || 'Could not send report';
+    }
+  },
+
+  async registerPushToken(token: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/users/push-token`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ token }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async removePushToken(token: string): Promise<void> {
+    try {
+      await fetch(`${API_BASE_URL}/api/users/push-token`, {
+        method: 'DELETE',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ token }),
+      });
+    } catch {
+      /* best effort */
     }
   },
 

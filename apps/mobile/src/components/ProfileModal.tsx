@@ -13,6 +13,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { MIN_TOUCH, R, SP, TYPE } from '../theme/spacing';
 import { PrimaryButton, Sheet, SheetInput, SheetLabel } from './Sheet';
+import { SavingsCard } from './SavingsCard';
 
 interface ProfileModalProps {
   visible: boolean;
@@ -138,6 +139,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </Text>
         </View>
       ) : null}
+
+      {!requireNameMessage && <SavingsCard active={visible} />}
 
       {/* Optional Profile Picture */}
       <SheetLabel first={!requireNameMessage}>Profile picture (optional)</SheetLabel>
