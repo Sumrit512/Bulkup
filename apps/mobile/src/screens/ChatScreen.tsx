@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  BackHandler,
   KeyboardAvoidingView,
   Platform as RNPlatform,
   SafeAreaView,
@@ -51,6 +52,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const [replyTo, setReplyTo] = useState<UiMessage | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [menuMsg, setMenuMsg] = useState<UiMessage | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Keep the Home unread badge cleared while this chat is open.
@@ -59,6 +61,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     markChatSeen(pairRequest.id);
     return () => setActiveChatPairId(null);
   }, [pairRequest.id, setActiveChatPairId, markChatSeen]);
+
+  // Android back closes the emoji panel first.
+  useEffect(() => {
+    if (!emojiOpen) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setEmojiOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [emojiOpen]);
 
   const stage = useMemo(() => derivePoolStage(chat.messages), [chat.messages]);
   const cartTotal = useMemo(
@@ -127,7 +139,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onMore={showMore}
       />
       <KeyboardAvoidingView style={styles.flex} behavior={RNPlatform.OS === 'ios' ? 'padding' : undefined}>
-        <PoolProgress platform={pairRequest.platform} stage={stage} cartTotal={cartTotal} compact={keyboardOpen} />
+        <PoolProgress platform={pairRequest.platform} stage={stage} cartTotal={cartTotal} compact={keyboardOpen || emojiOpen} />
 
         <View style={styles.flex}>
           {chat.loading ? (
@@ -174,6 +186,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           onSend={handleSend}
           onPlus={() => setShareOpen(true)}
           onBlur={chat.stopTyping}
+          emojiOpen={emojiOpen}
+          onEmojiOpenChange={setEmojiOpen}
           reply={replyInfo}
           onCancelReply={() => setReplyTo(null)}
         />

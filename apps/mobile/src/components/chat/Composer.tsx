@@ -1,9 +1,13 @@
-import React, { useRef, useState } from 'react';
-import { Platform, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Keyboard, Platform, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { MIN_TOUCH, SP } from '../../theme/spacing';
 import { ReplyPreview } from './ReplyPreview';
+import { EmojiPanel } from './EmojiPanel';
+
+const DEFAULT_PANEL_HEIGHT = 280;
+let lastKeyboardHeight = 0;
 
 const LINE = 20;
 const MAX_LINES = 5;
@@ -18,12 +22,63 @@ interface Props {
   reply?: { name: string; preview: string } | null;
   onCancelReply: () => void;
   maxLength?: number;
+  emojiOpen: boolean;
+  onEmojiOpenChange: (open: boolean) => void;
 }
 
-export const Composer: React.FC<Props> = ({ value, onChangeText, onSend, onPlus, onBlur, reply, onCancelReply, maxLength = 2000 }) => {
+export const Composer: React.FC<Props> = ({ value, onChangeText, onSend, onPlus, onBlur, reply, onCancelReply, maxLength = 2000, emojiOpen, onEmojiOpenChange }) => {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<TextInput>(null);
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  const [panelHeight, setPanelHeight] = useState(lastKeyboardHeight || DEFAULT_PANEL_HEIGHT);
+
+  // Remember the real keyboard height so the emoji panel matches it.
+  useEffect(() => {
+    const evt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const sub = Keyboard.addListener(evt, (e) => {
+      lastKeyboardHeight = e.endCoordinates.height;
+      setPanelHeight(lastKeyboardHeight);
+    });
+    return () => sub.remove();
+  }, []);
+
+  const toggleEmoji = () => {
+    if (emojiOpen) {
+      onEmojiOpenChange(false);
+      inputRef.current?.focus();
+    } else {
+      onEmojiOpenChange(true);
+      Keyboard.dismiss();
+    }
+  };
+
+  const insertEmoji = (emoji: string) => {
+    const start = Math.min(selection.start, value.length);
+    const end = Math.min(selection.end, value.length);
+    const next = value.slice(0, start) + emoji + value.slice(end);
+    if (next.length > maxLength) return;
+    onChangeText(next);
+    const pos = start + emoji.length;
+    setSelection({ start: pos, end: pos });
+  };
+
+  const backspace = () => {
+    const { start, end } = selection;
+    if (start !== end) {
+      onChangeText(value.slice(0, Math.min(start, end)) + value.slice(Math.max(start, end)));
+      setSelection({ start: Math.min(start, end), end: Math.min(start, end) });
+      return;
+    }
+    if (start === 0) return;
+    // drop one code point plus any joiners / variation selectors that trail it
+    const before = Array.from(value.slice(0, start));
+    while (before.length && /[\uFE0F\u200D]/.test(before[before.length - 1])) before.pop();
+    before.pop();
+    const head = before.join('');
+    onChangeText(head + value.slice(start));
+    setSelection({ start: head.length, end: head.length });
+  };
   const hasText = value.trim().length > 0;
   const maxH = LINE * MAX_LINES + V_PAD * 2;
 
@@ -45,19 +100,24 @@ export const Composer: React.FC<Props> = ({ value, onChangeText, onSend, onPlus,
             styles.field,
             {
               backgroundColor: colors.surface,
-              borderColor: focused ? colors.primaryAccent : colors.surfaceBorder,
+              borderColor: focused || emojiOpen ? colors.primaryAccent : colors.surfaceBorder,
               minHeight: MIN_TOUCH,
             },
           ]}
         >
-          <TouchableOpacity onPress={() => inputRef.current?.focus()} hitSlop={{ top: 12, bottom: 12, left: 8, right: 4 }} style={styles.smiley} accessibilityElementsHidden>
-            <Ionicons name="happy-outline" size={22} color={colors.textMuted} />
+          <TouchableOpacity onPress={toggleEmoji} hitSlop={{ top: 12, bottom: 12, left: 8, right: 4 }} style={styles.smiley} accessibilityRole="button" accessibilityLabel={emojiOpen ? 'Show keyboard' : 'Show emoji'}>
+            <Ionicons name={emojiOpen ? 'keypad-outline' : 'happy-outline'} size={22} color={emojiOpen ? colors.accentText : colors.textMuted} />
           </TouchableOpacity>
           <TextInput
             ref={inputRef}
             value={value}
             onChangeText={onChangeText}
-            onFocus={() => setFocused(true)}
+            onFocus={() => {
+              setFocused(true);
+              if (emojiOpen) onEmojiOpenChange(false);
+            }}
+            onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
+            selection={selection}
             onBlur={() => {
               setFocused(false);
               onBlur();
@@ -92,6 +152,7 @@ export const Composer: React.FC<Props> = ({ value, onChangeText, onSend, onPlus,
           <Ionicons name="send" size={20} color={hasText ? colors.buttonText : colors.textMuted} />
         </TouchableOpacity>
       </View>
+      {emojiOpen && <EmojiPanel height={panelHeight} onPick={insertEmoji} onBackspace={backspace} />}
     </View>
   );
 };
