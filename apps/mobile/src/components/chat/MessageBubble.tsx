@@ -1,7 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { interpolate, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming, Extrapolation } from 'react-native-reanimated';
+import { Animated, PanResponder, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import type { UiMessage } from '../../hooks/useChat';
@@ -40,44 +38,34 @@ export const MessageBubble: React.FC<Props> = React.memo(
     const deleted = Boolean(message.deletedAt);
     const isCard = !deleted && CARD_TYPES.includes(message.type || 'text') && !!message.payload;
 
-    // entry animation: 150ms fade + slide (UI thread)
-    const enter = useSharedValue(animateIn ? 0 : 1);
+    // entry animation: 150ms fade + slide
+    const enter = useRef(new Animated.Value(animateIn ? 0 : 1)).current;
     useEffect(() => {
-      if (animateIn) enter.value = withTiming(1, { duration: 150 });
+      if (animateIn) Animated.timing(enter, { toValue: 1, duration: 150, useNativeDriver: true }).start();
     }, [animateIn, enter]);
-    const enterStyle = useAnimatedStyle(() => ({
-      opacity: enter.value,
-      transform: [{ translateY: interpolate(enter.value, [0, 1], [10, 0]) }],
-    }));
 
-    // swipe right to reply (60px threshold)
-    const dx = useSharedValue(0);
+    // swipe right to reply
+    const dx = useRef(new Animated.Value(0)).current;
     const replyRef = useRef(() => {});
     replyRef.current = () => onReply(message);
     const canReply = !deleted && message.status !== 'sending' && message.status !== 'failed';
-    const fireReply = () => replyRef.current();
-    const swipe = useMemo(
+    const canReplyRef = useRef(canReply);
+    canReplyRef.current = canReply;
+
+    const pan = useMemo(
       () =>
-        Gesture.Pan()
-          .enabled(canReply)
-          .activeOffsetX([12, 10000])
-          .failOffsetY([-12, 12])
-          .onUpdate((e) => {
-            dx.value = Math.max(0, Math.min(e.translationX, 90));
-          })
-          .onEnd((e) => {
-            if (e.translationX >= SWIPE_THRESHOLD) runOnJS(fireReply)();
-            dx.value = withSpring(0);
-          })
-          .onFinalize(() => {
-            dx.value = withSpring(0);
-          }),
-      [canReply, dx]
+        PanResponder.create({
+          onMoveShouldSetPanResponder: (_e, g) =>
+            canReplyRef.current && g.dx > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+          onPanResponderMove: (_e, g) => dx.setValue(Math.max(0, Math.min(g.dx, 90))),
+          onPanResponderRelease: (_e, g) => {
+            if (g.dx >= SWIPE_THRESHOLD) replyRef.current();
+            Animated.spring(dx, { toValue: 0, useNativeDriver: true, bounciness: 6 }).start();
+          },
+          onPanResponderTerminate: () => Animated.spring(dx, { toValue: 0, useNativeDriver: true }).start(),
+        }),
+      [dx]
     );
-    const slideStyle = useAnimatedStyle(() => ({ transform: [{ translateX: dx.value }] }));
-    const iconStyle = useAnimatedStyle(() => ({
-      opacity: interpolate(dx.value, [0, SWIPE_THRESHOLD], [0, 1], Extrapolation.CLAMP),
-    }));
 
     const bubbleBg = deleted ? colors.surface : mine ? colors.bubbleOwn : colors.surface;
     const textColor = deleted ? colors.textMuted : mine ? colors.buttonText : colors.textPrimary;
@@ -156,31 +144,41 @@ export const MessageBubble: React.FC<Props> = React.memo(
     const failed = message.status === 'failed';
 
     return (
-      <Animated.View style={[enterStyle, { marginTop: firstInGroup ? 8 : 3 }]}>
+      <Animated.View
+        style={{
+          opacity: enter,
+          transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+          marginTop: firstInGroup ? 8 : 3,
+        }}
+      >
         <View style={[styles.row, mine ? styles.rowMine : styles.rowPartner]}>
-          <Animated.View style={[styles.replyIcon, iconStyle]} pointerEvents="none">
+          <Animated.View
+            style={[styles.replyIcon, { opacity: dx.interpolate({ inputRange: [0, SWIPE_THRESHOLD], outputRange: [0, 1], extrapolate: 'clamp' }) }]}
+            pointerEvents="none"
+          >
             <View style={[styles.replyCircle, { backgroundColor: colors.sageSurface }]}>
               <Ionicons name="arrow-undo" size={18} color={colors.accentText} />
             </View>
           </Animated.View>
-          <GestureDetector gesture={swipe}>
-            <Animated.View style={[styles.wrap, slideStyle]}>
-              <Pressable
-                onLongPress={() => onLongPress(message)}
-                onPress={failed ? () => onRetry(message) : undefined}
-                delayLongPress={300}
-                accessibilityLabel={`${mine ? 'You' : partnerName}: ${previewText(message)}`}
-              >
-                {renderBody()}
-              </Pressable>
-              {failed && (
-                <TouchableOpacity onPress={() => onRetry(message)} style={styles.retry} accessibilityRole="button">
-                  <Ionicons name="refresh" size={14} color={colors.status.declined} />
-                  <Text style={[styles.retryText, { color: colors.status.declined }]}>Tap to retry</Text>
-                </TouchableOpacity>
-              )}
-            </Animated.View>
-          </GestureDetector>
+          <Animated.View
+            style={[styles.wrap, { transform: [{ translateX: dx }] }]}
+            {...pan.panHandlers}
+          >
+            <Pressable
+              onLongPress={() => onLongPress(message)}
+              onPress={failed ? () => onRetry(message) : undefined}
+              delayLongPress={300}
+              accessibilityLabel={`${mine ? 'You' : partnerName}: ${previewText(message)}`}
+            >
+              {renderBody()}
+            </Pressable>
+            {failed && (
+              <TouchableOpacity onPress={() => onRetry(message)} style={styles.retry} accessibilityRole="button">
+                <Ionicons name="refresh" size={14} color={colors.status.declined} />
+                <Text style={[styles.retryText, { color: colors.status.declined }]}>Tap to retry</Text>
+              </TouchableOpacity>
+            )}
+          </Animated.View>
         </View>
       </Animated.View>
     );

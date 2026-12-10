@@ -14,7 +14,6 @@ import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LocationProvider } from './src/context/LocationContext';
 import { PingsProvider, usePings } from './src/context/PingsContext';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as Notifications from 'expo-notifications';
 import { registerForPush } from './src/services/push';
 import { SocketProvider } from './src/context/SocketContext';
@@ -166,7 +165,6 @@ function RootRouter() {
 
 export default function App() {
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
     <AuthProvider>
       <LocationProvider>
         <PingsProvider>
@@ -178,7 +176,6 @@ export default function App() {
         </PingsProvider>
       </LocationProvider>
     </AuthProvider>
-    </GestureHandlerRootView>
   );
 }
 
