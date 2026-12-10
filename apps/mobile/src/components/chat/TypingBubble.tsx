@@ -1,44 +1,39 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { StyleSheet, View } from 'react-native';
+import Animated, { Easing, cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 
 const DOT = 7;
 
-/** Partner-style bubble with three dots bouncing in turn (1.2s loop, 150ms stagger). */
+const Dot: React.FC<{ index: number; color: string }> = ({ index, color }) => {
+  const v = useSharedValue(0);
+  useEffect(() => {
+    // 1.2s loop, 150ms stagger between dots
+    v.value = withRepeat(
+      withSequence(
+        withDelay(index * 150, withTiming(1, { duration: 300, easing: Easing.out(Easing.quad) })),
+        withTiming(0, { duration: 300, easing: Easing.in(Easing.quad) }),
+        withDelay(0, withTiming(0, { duration: 1200 - 600 - index * 150 }))
+      ),
+      -1
+    );
+    return () => cancelAnimation(v);
+  }, [index, v]);
+  const style = useAnimatedStyle(() => ({
+    opacity: interpolate(v.value, [0, 1], [0.4, 1]),
+    transform: [{ translateY: interpolate(v.value, [0, 1], [0, -4]) }],
+  }));
+  return <Animated.View style={[styles.dot, { backgroundColor: color }, style]} />;
+};
+
+/** Partner-style bubble with three dots bouncing in turn. */
 export const TypingBubble: React.FC = () => {
   const { colors } = useTheme();
-  const dots = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;
-
-  useEffect(() => {
-    const loops = dots.map((v, i) =>
-      Animated.loop(
-        Animated.sequence([
-          Animated.delay(i * 150),
-          Animated.timing(v, { toValue: 1, duration: 300, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-          Animated.timing(v, { toValue: 0, duration: 300, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-          Animated.delay(1200 - 600 - i * 150),
-        ])
-      )
-    );
-    loops.forEach((l) => l.start());
-    return () => loops.forEach((l) => l.stop());
-  }, [dots]);
-
   return (
     <View style={styles.row} accessibilityLabel="Partner is typing">
       <View style={[styles.bubble, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-        {dots.map((v, i) => (
-          <Animated.View
-            key={i}
-            style={[
-              styles.dot,
-              {
-                backgroundColor: colors.textMuted,
-                opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }),
-                transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) }],
-              },
-            ]}
-          />
+        {[0, 1, 2].map((i) => (
+          <Dot key={i} index={i} color={colors.textMuted} />
         ))}
       </View>
     </View>
