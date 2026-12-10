@@ -29,6 +29,7 @@ import { Toast } from '../components/chat/Toast';
 import { ChatMoreSheet } from '../components/chat/ChatMoreSheet';
 import { BlockedBanner } from '../components/chat/BlockedBanner';
 import { api } from '../services/api';
+import { setActiveChatForNotifications } from '../services/push';
 import { copyText, messageToPlainText, previewText, useKeyboardVisible } from '../components/chat/utils';
 
 interface ChatScreenProps {
@@ -62,8 +63,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   // Keep the Home unread badge cleared while this chat is open.
   useEffect(() => {
     setActiveChatPairId(pairRequest.id);
+    setActiveChatForNotifications(pairRequest.id);
     markChatSeen(pairRequest.id);
-    return () => setActiveChatPairId(null);
+    return () => {
+      setActiveChatPairId(null);
+      setActiveChatForNotifications(null);
+    };
   }, [pairRequest.id, setActiveChatPairId, markChatSeen]);
 
   // Android back closes the emoji panel first.
