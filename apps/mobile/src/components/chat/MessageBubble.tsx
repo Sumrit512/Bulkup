@@ -67,7 +67,7 @@ export const MessageBubble: React.FC<Props> = React.memo(
       [dx]
     );
 
-    const bubbleBg = deleted ? colors.surface : mine ? colors.primaryAccent : colors.surface;
+    const bubbleBg = deleted ? colors.surface : mine ? colors.bubbleOwn : colors.surface;
     const textColor = deleted ? colors.textMuted : mine ? colors.buttonText : colors.textPrimary;
     const radius = {
       borderTopLeftRadius: RADIUS,

@@ -14,10 +14,10 @@ interface Props {
 export const MessageTicks: React.FC<Props> = ({ status, variant = 'bubble', size = 15 }) => {
   const { colors } = useTheme();
   const grey = variant === 'bubble' ? colors.buttonText : colors.textMuted;
-  const faded = variant === 'bubble' ? 0.7 : 1;
+  const faded = variant === 'bubble' ? 0.8 : 1;
 
   if (status === 'failed') return <Ionicons name="alert-circle" size={size} color={colors.status.declined} />;
-  if (status === 'sending') return <Ionicons name="time-outline" size={size - 1} color={grey} style={{ opacity: variant === 'bubble' ? 0.7 : 0.7 }} />;
+  if (status === 'sending') return <Ionicons name="time-outline" size={size - 1} color={grey} style={{ opacity: variant === 'bubble' ? 0.8 : 0.7 }} />;
   if (status === 'sent') return <Ionicons name="checkmark" size={size} color={grey} style={{ opacity: faded }} />;
   if (status === 'delivered') return <Ionicons name="checkmark-done" size={size} color={grey} style={{ opacity: faded }} />;
   return (

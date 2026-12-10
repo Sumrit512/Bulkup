@@ -16,6 +16,7 @@ export interface ThemeColors {
   sageSurface: string;
   sageBorder: string;
   buttonText: string;
+  bubbleOwn: string; // background of own-message bubbles (equals primaryAccent except Zomato, for text contrast)
   tickRead: string; // blue read tick drawn on an accent bubble
   tickReadCard: string; // blue read tick drawn on a neutral card surface
   online: string; // presence green, independent of the platform accent
@@ -68,6 +69,7 @@ export const DARK_COLORS: ThemeColors = {
   sageSurface: 'rgba(132, 169, 140, 0.12)',
   sageBorder: 'rgba(132, 169, 140, 0.35)',
   buttonText: '#181A18',
+  bubbleOwn: '#84A98C',
   tickRead: '#0B3C8A',
   tickReadCard: '#4FC3F7',
   online: '#4ADE80',
@@ -122,6 +124,7 @@ export const LIGHT_COLORS: ThemeColors = {
   sageSurface: 'rgba(77, 120, 88, 0.12)',
   sageBorder: 'rgba(77, 120, 88, 0.3)',
   buttonText: '#FFFFFF',
+  bubbleOwn: '#4D7858',
   tickRead: '#A5DCFF',
   tickReadCard: '#1E88E5',
   online: '#15803D',
@@ -161,7 +164,7 @@ export type PlatformTheme = 'all' | 'blinkit' | 'zepto' | 'zomato';
 
 type AccentOverride = Pick<
   ThemeColors,
-  'primaryAccent' | 'accentText' | 'accentGlow' | 'sageSurface' | 'sageBorder' | 'buttonText' | 'tickRead'
+  'primaryAccent' | 'accentText' | 'accentGlow' | 'sageSurface' | 'sageBorder' | 'buttonText' | 'tickRead' | 'bubbleOwn'
 >;
 
 type NeutralOverride = Pick<
@@ -190,6 +193,7 @@ const PLATFORM_OVERRIDES: {
       textSecondary: '#B0A77A',
       textMuted: '#978F65', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#F8CB46',
+      bubbleOwn: '#F8CB46',
       accentText: '#F8CB46',
       accentGlow: 'rgba(248,203,70,0.28)',
       sageSurface: 'rgba(248,203,70,0.12)',
@@ -207,6 +211,7 @@ const PLATFORM_OVERRIDES: {
       textSecondary: '#A793BE',
       textMuted: '#927EA9', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#7B2CBF',
+      bubbleOwn: '#7B2CBF',
       accentText: '#C08CF5',
       accentGlow: 'rgba(123,44,191,0.4)',
       sageSurface: 'rgba(123,44,191,0.18)',
@@ -224,6 +229,7 @@ const PLATFORM_OVERRIDES: {
       textSecondary: '#B8939A',
       textMuted: '#A27F86', // contrast-adjusted to >= 4.5:1,
       primaryAccent: '#E23744',
+      bubbleOwn: '#D32F3C',
       accentText: '#FF6B6B',
       accentGlow: 'rgba(226,55,68,0.35)',
       sageSurface: 'rgba(226,55,68,0.14)',
@@ -235,6 +241,7 @@ const PLATFORM_OVERRIDES: {
   light: {
     blinkit: {
       primaryAccent: '#F8CB46',
+      bubbleOwn: '#F8CB46',
       accentText: '#7A5C00',
       accentGlow: 'rgba(248,203,70,0.4)',
       sageSurface: 'rgba(248,203,70,0.22)',
@@ -244,6 +251,7 @@ const PLATFORM_OVERRIDES: {
     },
     zepto: {
       primaryAccent: '#7B2CBF',
+      bubbleOwn: '#7B2CBF',
       accentText: '#7B2CBF',
       accentGlow: 'rgba(123,44,191,0.25)',
       sageSurface: 'rgba(123,44,191,0.10)',
@@ -253,6 +261,7 @@ const PLATFORM_OVERRIDES: {
     },
     zomato: {
       primaryAccent: '#E23744',
+      bubbleOwn: '#D32F3C',
       accentText: '#C42434',
       accentGlow: 'rgba(226,55,68,0.28)',
       sageSurface: 'rgba(226,55,68,0.10)',

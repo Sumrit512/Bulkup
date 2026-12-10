@@ -26,12 +26,12 @@ for (const mode of ['dark', 'light'] as ThemeMode[]) {
     const c = getThemeColors(mode, p);
     if (mode === 'light') bgs.add(c.background + c.surface + c.surfaceBorder + c.textPrimary);
     console.log(`\n${mode}/${p}`);
-    console.log(' ', row('own text on bubble', ratio(c.buttonText, c.primaryAccent), 4.5));
+    console.log(' ', row('own text on bubbleOwn', ratio(c.buttonText, c.bubbleOwn), 4.5));
     console.log(' ', row('partner text on surface', ratio(c.textPrimary, c.surface), 4.5));
     console.log(' ', row('muted text on background', ratio(c.textMuted, c.background), 4.5));
     console.log(' ', row('accentText on surface', ratio(c.accentText, c.surface), 4.5));
-    console.log(' ', row('read tick on bubble', ratio(c.tickRead, c.primaryAccent), 3));
-    console.log(' ', row('sent/delivered tick on bubble', ratio(mix(c.buttonText, c.primaryAccent, 0.7), c.primaryAccent), 3));
+    console.log(' ', row('read tick on bubble', ratio(c.tickRead, c.bubbleOwn), 3));
+    console.log(' ', row('sent/delivered tick on bubble', ratio(mix(c.buttonText, c.bubbleOwn, 0.8), c.bubbleOwn), 3));
     console.log(' ', row('read tick on card', ratio(c.tickReadCard, c.surface), 3));
     console.log(' ', row('grey tick on card', ratio(c.textMuted, c.surface), 3));
     console.log(' ', row('online green on background', ratio(c.online, c.background), 3));
