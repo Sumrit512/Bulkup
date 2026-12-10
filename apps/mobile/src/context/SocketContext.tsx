@@ -7,6 +7,7 @@ import {
   MessageSendAck,
   MessageSendRequest,
   MessageStatusEvent,
+  MessageUpdateEvent,
   PresenceUpdate,
   SOCKET_EVENTS as EV,
 } from '@bulkup/shared';
@@ -40,6 +41,8 @@ interface SocketContextType {
   onDelete: (cb: Listener<MessageDeleteEvent>) => () => void;
   onTyping: (cb: Listener<TypingSignal>) => () => void;
   onCart: (cb: Listener<CartUpdateEvent>) => () => void;
+  onUpdate: (cb: Listener<MessageUpdateEvent>) => () => void;
+  updateMessage: (req: MessageUpdateEvent) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const noop = () => () => {};
@@ -57,6 +60,8 @@ const SocketContext = createContext<SocketContextType>({
   onDelete: noop,
   onTyping: noop,
   onCart: noop,
+  onUpdate: noop,
+  updateMessage: async () => ({ ok: false, error: 'offline' }),
 });
 
 const ACK_TIMEOUT_MS = 8000;
@@ -76,6 +81,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteL = useRef(new Set<Listener<MessageDeleteEvent>>()).current;
   const typingL = useRef(new Set<Listener<TypingSignal>>()).current;
   const cartL = useRef(new Set<Listener<CartUpdateEvent>>()).current;
+  const updateL = useRef(new Set<Listener<MessageUpdateEvent>>()).current;
 
   useEffect(() => {
     if (!token) {
@@ -98,6 +104,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       typingL.forEach((cb) => cb({ ...e, typing: true }));
     const onStop = (e: { pairId: string; userId?: string }) =>
       typingL.forEach((cb) => cb({ ...e, typing: false }));
+    const onUpd = (e: MessageUpdateEvent) => updateL.forEach((cb) => cb(e));
     const onCartEv = (e: CartUpdateEvent) => cartL.forEach((cb) => cb(e));
     const onPresence = (e: PresenceUpdate) =>
       setPresence((p) => ({ ...p, [e.userId]: { online: e.online, lastSeenAt: e.lastSeenAt } }));
@@ -111,6 +118,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     socket.on(EV.typingStop, onStop);
     socket.on(EV.presenceUpdate, onPresence);
     socket.on(EV.cartUpdate, onCartEv);
+    socket.on(EV.messageUpdate, onUpd);
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
@@ -121,8 +129,9 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       socket.off(EV.typingStop, onStop);
       socket.off(EV.presenceUpdate, onPresence);
       socket.off(EV.cartUpdate, onCartEv);
+      socket.off(EV.messageUpdate, onUpd);
     };
-  }, [token, messageL, statusL, deleteL, typingL, cartL]);
+  }, [token, messageL, statusL, deleteL, typingL, cartL, updateL]);
 
   // Pause in background (partner sees us go offline), reconnect on foreground.
   useEffect(() => {
@@ -172,6 +181,16 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, []);
 
+  const updateMessage = useCallback((req: MessageUpdateEvent) => {
+    return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      const s = getSocket();
+      if (!s || !s.connected) return resolve({ ok: false, error: 'offline' });
+      s.timeout(ACK_TIMEOUT_MS).emit(EV.messageUpdate, req, (err: unknown, r: any) =>
+        resolve(err || !r ? { ok: false, error: 'timeout' } : { ok: Boolean(r.ok), error: r.error })
+      );
+    });
+  }, []);
+
   const fetchPresence = useCallback((pairId: string) => {
     return new Promise<void>((resolve) => {
       const s = getSocket();
@@ -211,8 +230,10 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       onDelete: sub(deleteL),
       onTyping: sub(typingL),
       onCart: sub(cartL),
+      onUpdate: sub(updateL),
+      updateMessage,
     }),
-    [connected, connectCount, presence, send, emitTyping, markRead, deleteMessage, fetchPresence, sub, messageL, statusL, deleteL, typingL, cartL]
+    [connected, connectCount, presence, send, emitTyping, markRead, deleteMessage, fetchPresence, updateMessage, sub, messageL, statusL, deleteL, typingL, cartL, updateL]
   );
 
   return <SocketContext.Provider value={value}>{children}</SocketContext.Provider>;

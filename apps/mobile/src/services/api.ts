@@ -375,6 +375,21 @@ export const api = {
     }
   },
 
+  /** REST fallback of message:update (UPI payment status). */
+  async updateMessagePayload(pairRequestId: string, messageId: string, payload: { status: string }): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/messages/${messageId}`, {
+        method: 'PATCH',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ payload }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Could not update' };
+    }
+  },
+
   async getCart(pairRequestId: string): Promise<PairCartState | null> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/cart`, { headers: authHeaders() });

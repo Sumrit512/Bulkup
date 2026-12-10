@@ -186,6 +186,22 @@ router.delete('/:id/messages/:messageId', requireAuth, async (req: Authenticated
   }
 });
 
+// PATCH /api/pairs/:id/messages/:messageId {payload:{status}} — UPI payment status (REST fallback of message:update)
+router.patch('/:id/messages/:messageId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await ChatService.updateMessage(
+      req.params.id as string,
+      req.user!.id,
+      req.params.messageId as string,
+      req.body?.payload
+    );
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true, data: r.message });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // GET /api/pairs/:id/summary — totals from the full history, plus this user's mute/block state
 router.get('/:id/summary', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -197,7 +213,7 @@ router.get('/:id/summary', requireAuth, async (req: AuthenticatedRequest, res: R
   }
 });
 
-// GET /api/pairs/:id/cart � the shared cart of this pair
+// GET /api/pairs/:id/cart — the shared cart of this pair
 router.get('/:id/cart', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const r = await CartService.get(req.params.id as string, req.user!.id);
@@ -208,7 +224,7 @@ router.get('/:id/cart', requireAuth, async (req: AuthenticatedRequest, res: Resp
   }
 });
 
-// PUT /api/pairs/:id/cart {items} � replace the caller's own items only
+// PUT /api/pairs/:id/cart {items} — replace the caller's own items only
 router.put('/:id/cart', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const me = await AuthService.getUserById(req.user!.id);

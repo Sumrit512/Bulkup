@@ -133,6 +133,15 @@ export function useChat(opts: {
       void refreshSummary();
     });
   }, [socket, pairId, refreshSummary]);
+  /** UPI payment status: socket first, REST fallback. Resolves to an error message or null. */
+  const updateUpi = useCallback(
+    async (messageId: string, status: 'paid' | 'received') => {
+      let r = await socket.updateMessage({ pairId, messageId, payload: { status } as any });
+      if (!r.ok && (r.error === 'offline' || r.error === 'timeout')) r = await api.updateMessagePayload(pairId, messageId, { status });
+      return r.ok ? null : r.error || 'Could not update';
+    },
+    [socket, pairId]
+  );
   const saveCart = useCallback(
     async (items: CartItem[]) => {
       const r = await api.putCart(pairId, items);
@@ -202,6 +211,10 @@ export function useChat(opts: {
         )
       );
     });
+    const offUpd = socket.onUpdate((e) => {
+      if (e.pairId !== pairId) return;
+      setMessages((prev) => prev.map((m) => (m.id === e.messageId ? { ...m, payload: e.payload } : m)));
+    });
     const offDel = socket.onDelete((e) => {
       if (e.pairId !== pairId) return;
       setMessages((prev) =>
@@ -211,6 +224,7 @@ export function useChat(opts: {
     return () => {
       offMsg();
       offStatus();
+      offUpd();
       offDel();
     };
   }, [socket, pairId, myId]);
@@ -397,6 +411,7 @@ export function useChat(opts: {
     summary,
     cart,
     saveCart,
+    updateUpi,
     refreshSummary,
     patchSummary: (patch: Partial<PairSummary>) => setSummary((s) => (s ? { ...s, ...patch } : s)),
   };

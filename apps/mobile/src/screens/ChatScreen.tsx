@@ -27,6 +27,7 @@ import { Composer } from '../components/chat/Composer';
 import { ShareSheet } from '../components/chat/ShareSheet';
 import { CartSheet } from '../components/chat/CartSheet';
 import { QuickActions, QuickChip } from '../components/chat/QuickActions';
+import { ChatActionsProvider } from '../components/chat/ChatActionsContext';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
 import { Toast } from '../components/chat/Toast';
 import { ChatMoreSheet } from '../components/chat/ChatMoreSheet';
@@ -199,7 +200,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     : null;
   const isEmpty = !chat.loading && chat.messages.length === 0;
 
+  const chatActions = useMemo(
+    () => ({ partnerName, updateUpi: chat.updateUpi, canRate: false, openRate: () => {} }),
+    [partnerName, chat.updateUpi]
+  );
+
   return (
+    <ChatActionsProvider value={chatActions}>
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
       <ChatHeader
@@ -328,6 +335,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onDelete={confirmDelete}
       />
     </SafeAreaView>
+    </ChatActionsProvider>
   );
 };
 

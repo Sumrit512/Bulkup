@@ -9,6 +9,7 @@ import {
   MessageSendAck,
   MessageSendRequest,
   MessageStatusEvent,
+  MessageUpdateEvent,
   PairCartState,
   PairRequest,
   PresenceUpdate,
@@ -93,6 +94,11 @@ export class SocketService {
     this.io?.to(`user:${toUserId}`).emit(EV.messageStatus, event);
   }
 
+  static emitMessageUpdate(pair: PairRequest, event: MessageUpdateEvent) {
+    if (!this.io) return;
+    this.io.to(`user:${pair.requesterId}`).to(`user:${pair.targetUserId}`).emit(EV.messageUpdate, event);
+  }
+
   static emitCart(pair: PairRequest, cart: PairCartState) {
     if (!this.io) return;
     const event: CartUpdateEvent = { pairId: pair.id, cart };
@@ -145,6 +151,16 @@ export class SocketService {
           return reply(ack, { ok: false });
         }
         reply(ack, { ok: await ChatService.markRead(req.pairId, userId, req.upToMessageId) });
+      } catch {
+        reply(ack, { ok: false });
+      }
+    });
+
+    socket.on(EV.messageUpdate, async (req: { pairId?: string; messageId?: string; payload?: unknown }, ack: Ack) => {
+      try {
+        if (!req || typeof req.pairId !== 'string' || typeof req.messageId !== 'string') return reply(ack, { ok: false });
+        const res = await ChatService.updateMessage(req.pairId, userId, req.messageId, req.payload);
+        reply(ack, res.ok ? { ok: true, message: res.message } : { ok: false, error: res.error });
       } catch {
         reply(ack, { ok: false });
       }

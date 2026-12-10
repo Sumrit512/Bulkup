@@ -361,6 +361,45 @@ async function setupMongo(): Promise<boolean> {
     check('qr: never more than 3', getQuickReplies('paired', ['Hi']).length <= 3);
   }
 
+  // ---------- UPI payment status ----------
+  {
+    const { X, Y, pr } = await fresh('70');
+    const x = sock(port, X.token);
+    const y = sock(port, Y.token);
+    await opened(x); await opened(y);
+    const card = await ChatService.send(pr.id, { id: X.id, name: 'Xan70' }, { type: 'upi', payload: { amount: 120, upiId: 'xan@upi', payeeName: 'Xan' }, clientId: 'upi-card-00001' });
+    if (!card.ok) throw new Error(card.error);
+    const id = card.message.id;
+    const upd = (u: string, status: string) => ChatService.updateMessage(pr.id, u, id, { status });
+    check('upi: new card has no forged status', !(card.message.payload as any).status || (card.message.payload as any).status === 'pending');
+    check('upi: payee cannot mark paid', !(await upd(X.id, 'paid')).ok);
+    check('upi: cannot skip pending -> received', !(await upd(Y.id, 'received')).ok && !(await upd(X.id, 'received')).ok);
+    check('upi: invalid status value rejected', !(await upd(Y.id, 'refunded')).ok);
+    const evX = once(x, EV.messageUpdate);
+    const evY = once(y, EV.messageUpdate);
+    const paid = await upd(Y.id, 'paid');
+    const [ux, uy] = [await evX, await evY];
+    check('upi: payer marks paid with timestamp', paid.ok && (paid.message.payload as any).status === 'paid' && !!(paid.message.payload as any).paidAt, paid);
+    check('upi: both users get message:update', ux?.messageId === id && uy?.messageId === id && ux.payload.status === 'paid', { ux, uy });
+    check('upi: amount and upi id untouched', (ux?.payload as any)?.amount === 120 && (ux?.payload as any)?.upiId === 'xan@upi');
+    check('upi: paid cannot be repeated', !(await upd(Y.id, 'paid')).ok);
+    check('upi: payer cannot mark received', !(await upd(Y.id, 'received')).ok);
+    check('upi: non-member rejected', !(await upd(C.id, 'received')).ok);
+    await ModerationService.block(X.id, Y.id, true);
+    check('upi: blocked pair rejected', !(await upd(X.id, 'received')).ok);
+    await ModerationService.block(X.id, Y.id, false);
+    const rec = await upd(X.id, 'received');
+    check('upi: payee marks received with timestamp', rec.ok && (rec.message.payload as any).status === 'received' && !!(rec.message.payload as any).receivedAt, rec);
+    check('upi: no reverse transition', !(await upd(X.id, 'paid')).ok && !(await upd(Y.id, 'paid')).ok);
+    const text = await ChatService.send(pr.id, { id: X.id, name: 'x' }, { type: 'text', text: 'hi', clientId: 'upi-text-000001' });
+    check('upi: only upi cards can be updated', text.ok && !(await ChatService.updateMessage(pr.id, Y.id, text.message.id, { status: 'paid' })).ok);
+    const viaSocket = await emitAck(y, EV.messageUpdate, { pairId: pr.id, messageId: id, payload: { status: 'paid' } });
+    check('upi: socket ack reports the rejection', viaSocket.ok === false);
+    const stored = (await ChatService.list(pr.id, { viewerId: Y.id })).messages.find((m) => m.id === id)!;
+    check('upi: stored card is received', (stored.payload as any).status === 'received');
+    x.disconnect(); y.disconnect();
+  }
+
   // ---------- shared cart ----------
   {
     const { X, Y, pr } = await fresh('60');

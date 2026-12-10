@@ -162,10 +162,15 @@ export interface LocationPayload {
   lat: number;
   lng: number;
 }
+export type UpiPaymentStatus = 'pending' | 'paid' | 'received';
 export interface UpiPayload {
   amount: number;
   upiId: string;
   payeeName: string;
+  /** Missing on older cards: treat as 'pending'. */
+  status?: UpiPaymentStatus;
+  paidAt?: string | Date | null;
+  receivedAt?: string | Date | null;
 }
 export type PoolStage = 'paired' | 'items' | 'ordered' | 'delivered';
 export interface StatusPayload {
@@ -255,7 +260,14 @@ export const SOCKET_EVENTS = {
   presenceUpdate: 'presence:update',
   presenceGet: 'presence:get',
   cartUpdate: 'cart:update',
+  messageUpdate: 'message:update',
 } as const;
+
+export interface MessageUpdateEvent {
+  pairId: string;
+  messageId: string;
+  payload: MessagePayload;
+}
 
 export interface CartUpdateEvent {
   pairId: string;

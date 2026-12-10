@@ -490,6 +490,65 @@ export class ChatService {
     return { ok: true, deletedAt: now, pair };
   }
 
+  // ---------- update (UPI payment status) ----------
+
+  /**
+   * Move a UPI card through pending -> paid (by the payer) -> received (by the payee).
+   * Only the status transition is taken from the client; amount, upi id and timestamps are server-set.
+   */
+  static async updateMessage(
+    pairId: string,
+    userId: string,
+    messageId: string,
+    rawPayload: unknown
+  ): Promise<{ ok: true; message: ChatMessage; pair: PairRequest } | { ok: false; error: string; code: number }> {
+    const pair = await this.assertMember(pairId, userId);
+    if (!pair) return { ok: false, error: 'Not authorized for this conversation', code: 403 };
+    const partnerId = this.partnerOf(pair, userId);
+    if ((await AuthService.hasBlocked(userId, partnerId)) || (await AuthService.hasBlocked(partnerId, userId))) {
+      return { ok: false, error: 'Not available while blocked', code: 403 };
+    }
+    const next = (rawPayload as any)?.status;
+    if (next !== 'paid' && next !== 'received') return { ok: false, error: 'Invalid status', code: 400 };
+    if (typeof messageId !== 'string' || !messageId) return { ok: false, error: 'Message not found', code: 404 };
+
+    let found: Internal | null = null;
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(messageId)) {
+      const doc = await ChatMessageModel.findOne({ _id: messageId, pairRequestId: pairId }).lean();
+      if (doc) found = toMessage(doc);
+    } else {
+      found = (chatMemory as Internal[]).find((m) => m.id === messageId && m.pairRequestId === pairId) || null;
+    }
+    if (!found || found.type !== 'upi' || found.deletedAt || !found.payload) {
+      return { ok: false, error: 'Payment card not found', code: 404 };
+    }
+
+    const cur = ((found.payload as UpiPayload).status || 'pending') as 'pending' | 'paid' | 'received';
+    const isPayee = found.senderId === userId;
+    const allowed = (cur === 'pending' && next === 'paid' && !isPayee) || (cur === 'paid' && next === 'received' && isPayee);
+    if (!allowed) return { ok: false, error: 'Invalid payment transition', code: 409 };
+
+    const now = new Date();
+    const updated: UpiPayload = {
+      ...(found.payload as UpiPayload),
+      status: next,
+      ...(next === 'paid' ? { paidAt: now } : { receivedAt: now }),
+    };
+
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(messageId)) {
+      const res = await ChatMessageModel.updateOne(
+        { _id: messageId, pairRequestId: pairId, 'payload.status': cur === 'pending' ? { $in: [null, 'pending'] } : cur },
+        { $set: { payload: updated } }
+      );
+      if (!res.matchedCount) return { ok: false, error: 'Invalid payment transition', code: 409 };
+    } else {
+      const m = (chatMemory as Internal[]).find((x) => x.id === messageId)!;
+      m.payload = updated;
+    }
+    SocketService.emitMessageUpdate(pair, { pairId, messageId, payload: updated });
+    return { ok: true, message: { ...found, payload: updated }, pair };
+  }
+
   // ---------- summary ----------
 
   static async summary(pairId: string, viewerId: string): Promise<PairSummary | null> {
