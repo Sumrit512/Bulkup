@@ -18,6 +18,7 @@ export interface ThemeColors {
   buttonText: string;
   tickRead: string; // blue read tick drawn on an accent bubble
   tickReadCard: string; // blue read tick drawn on a neutral card surface
+  online: string; // presence green, independent of the platform accent
   blinkit: {
     primary: string;
     secondary: string;
@@ -69,6 +70,7 @@ export const DARK_COLORS: ThemeColors = {
   buttonText: '#181A18',
   tickRead: '#1565C0',
   tickReadCard: '#4FC3F7',
+  online: '#4ADE80',
 
   blinkit: {
     primary: '#EAB308',
@@ -122,6 +124,7 @@ export const LIGHT_COLORS: ThemeColors = {
   buttonText: '#FFFFFF',
   tickRead: '#1565C0',
   tickReadCard: '#1E88E5',
+  online: '#15803D',
 
   blinkit: {
     primary: '#CA8A04', // Darker gold-amber for light mode readability
