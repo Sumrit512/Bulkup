@@ -426,6 +426,16 @@ export const api = {
     }
   },
 
+  async leavePool(pairRequestId: string): Promise<string | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/leave`, { method: 'POST', headers: authHeaders() });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return null;
+    } catch (err: any) {
+      return err?.message || 'Could not leave the pool';
+    }
+  },
+
   async getCart(pairRequestId: string): Promise<PairCartState | null> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/cart`, { headers: authHeaders() });

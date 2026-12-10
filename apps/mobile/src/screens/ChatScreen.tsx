@@ -30,6 +30,7 @@ import { QuickActions, QuickChip } from '../components/chat/QuickActions';
 import { ChatActionsProvider } from '../components/chat/ChatActionsContext';
 import { DoneSheet } from '../components/chat/DoneSheet';
 import { ProfileSheet } from '../components/chat/ProfileSheet';
+import { PoolNotice } from '../components/chat/PoolNotice';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
 import { Toast } from '../components/chat/Toast';
@@ -123,7 +124,21 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   };
 
   const anySheetOpen = shareOpen || moreOpen || cartOpen || profileOpen || doneOpen || Boolean(menuMsg);
-  const poolClosed = false; // set by the pool timer / cancel state
+  // Pool timer: re-evaluated every 30 seconds. An order placed (or delivered) pool never expires.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const expiresAt = chat.summary?.expiresAt ? new Date(chat.summary.expiresAt).getTime() : null;
+  const cancelled = Boolean(chat.summary?.cancelledAt);
+  const orderPlaced = stage === 'ordered' || stage === 'delivered';
+  const expired = !cancelled && !orderPlaced && expiresAt != null && now >= expiresAt;
+  const timeLeft =
+    !cancelled && !orderPlaced && expiresAt != null && now < expiresAt
+      ? `${Math.max(1, Math.ceil((expiresAt - now) / 60_000))} min left`
+      : null;
+  const poolClosed = expired || cancelled;
   const quickReplies = useMemo(
     () => getQuickReplies(stage, chat.messages.filter((m) => !m.deletedAt && m.type === 'text').map((m) => m.text || '')),
     [stage, chat.messages]
@@ -141,6 +156,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     else if (id === 'upi') openShare('upi');
     else if (id === 'ordered') sendAndScroll({ type: 'status', payload: { stage: 'ordered', text: 'Order placed' } });
     else if (id === 'delivered') markDelivered();
+  };
+  const leavePool = async () => {
+    const err = await api.leavePool(pairRequest.id);
+    if (!err) {
+      chat.patchSummary({ cancelledAt: new Date().toISOString() as any });
+      void chat.refreshSummary();
+    }
+    return err;
   };
   const markDelivered = () => sendAndScroll({ type: 'status', payload: { stage: 'delivered', text: 'Delivered' } });
 
@@ -261,6 +284,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           cartTotal={cartTotal}
           itemCount={chat.summary?.itemCount}
           locked={chat.cart?.locked}
+          timeLeft={timeLeft}
           onPress={() => setCartOpen(true)}
           compact={keyboardOpen || emojiOpen}
         />
@@ -313,7 +337,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           />
         )}
 
-        {blocked ? (
+        {expired && !blocked && <PoolNotice kind="expired" text="This pool expired" />}
+
+        {cancelled ? (
+          <PoolNotice kind="cancelled" text="This pool was cancelled" />
+        ) : blocked ? (
           <BlockedBanner name={partnerName} onUnblock={toggleBlock} />
         ) : (
         <Composer
@@ -342,7 +370,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onToggleMute={toggleMute}
         onToggleBlock={toggleBlock}
         onReport={sendReport}
-        onMarkDelivered={stage === 'ordered' ? markDelivered : undefined}
+        onMarkDelivered={stage === 'ordered' && !cancelled ? markDelivered : undefined}
+        onLeave={cancelled || stage === 'delivered' ? undefined : leavePool}
       />
       <CartSheet
         visible={cartOpen}

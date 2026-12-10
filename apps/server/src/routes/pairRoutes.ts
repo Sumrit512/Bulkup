@@ -214,6 +214,18 @@ router.post('/:id/rating', requireAuth, async (req: AuthenticatedRequest, res: R
   }
 });
 
+// POST /api/pairs/:id/leave — leave the pool (cancels it for both)
+router.post('/:id/leave', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const me = await AuthService.getUserById(req.user!.id);
+    const r = await ChatService.leavePool(req.params.id as string, { id: req.user!.id, name: me?.name || 'Neighbor' });
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // GET /api/pairs/:id/summary — totals from the full history, plus this user's mute/block state
 router.get('/:id/summary', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {

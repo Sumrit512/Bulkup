@@ -19,6 +19,8 @@ interface Props {
   cartTotal: number;
   itemCount?: number;
   locked?: boolean;
+  /** e.g. '38 min left'. Hidden once the order is placed or the pool expired. */
+  timeLeft?: string | null;
   /** Tapping the strip opens the shared cart. */
   onPress?: () => void;
   /** One-row version shown while the keyboard is open: only the thin progress line. */
@@ -59,7 +61,7 @@ export const StageLine: React.FC<{ stage: PoolStage; height?: number; labels?: b
   );
 };
 
-export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, itemCount, locked, onPress, compact }) => {
+export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, itemCount, locked, timeLeft, onPress, compact }) => {
   const { colors } = useTheme();
   const meta = PLATFORMS[platform];
   const brand = colors[platform];
@@ -88,7 +90,7 @@ export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, item
         </View>
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>{meta.name} pool</Text>
-          <Text style={[styles.total, { color: colors.textSecondary }]}>Cart {formatINR(cartTotal)}{itemCount ? ` · ${itemCount} item${itemCount === 1 ? '' : 's'}` : ''}{locked ? ' · locked' : ''}</Text>
+          <Text numberOfLines={1} style={[styles.total, { color: colors.textSecondary }]}>Cart {formatINR(cartTotal)}{itemCount ? ` · ${itemCount} item${itemCount === 1 ? '' : 's'}` : ''}{locked ? ' · locked' : ''}{timeLeft ? ` · ${timeLeft}` : ''}</Text>
         </View>
         {free && (
           <View style={[styles.pill, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>

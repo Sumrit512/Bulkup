@@ -7,7 +7,7 @@ import http from 'http';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { io as connect, Socket } from 'socket.io-client';
-import { SOCKET_EVENTS as EV, calculateCart, calculateSavings, getQuickReplies } from '@bulkup/shared';
+import { POOL_DURATION_MINUTES, SOCKET_EVENTS as EV, calculateCart, calculateSavings, getQuickReplies } from '@bulkup/shared';
 import { SocketService } from '../src/services/socketService';
 import { AuthService } from '../src/services/authService';
 import { PairService } from '../src/services/pairService';
@@ -456,6 +456,52 @@ async function setupMongo(): Promise<boolean> {
     check('stats: savings + pairs + rating from delivered pools', st.totalSaved === 41 && st.savedThisMonth === 41 && st.pairsCompleted === 1 && st.ratingCount === 1 && st.ratingAvg === 4, st);
     const none = await ProfileService.myStats(C.id);
     check('stats: empty for someone with no delivered pool', none.totalSaved === 0 && none.pairsCompleted === 0 && none.ratingCount === 0, none);
+  }
+
+  // ---------- pool timer and leave ----------
+  {
+    const { X, Y, pr } = await fresh('90');
+    check('timer: no expiry before acceptance', !(await PairService.getById(pr.id) as any)?.expiresAt);
+    const before = Date.now();
+    await PairService.updateStatus(pr.id, Y.id, 'accepted');
+    const acc: any = await PairService.getById(pr.id);
+    const exp = new Date(acc.expiresAt).getTime();
+    check('timer: accepted pair expires POOL_DURATION_MINUTES later', exp >= before + POOL_DURATION_MINUTES * 60_000 - 1000 && exp <= Date.now() + POOL_DURATION_MINUTES * 60_000 + 1000, acc.expiresAt);
+    const s0 = await ChatService.summary(pr.id, X.id);
+    check('timer: summary exposes expiresAt', !!s0?.expiresAt && !s0.cancelledAt, s0);
+
+    const x = sock(port, X.token);
+    const y = sock(port, Y.token);
+    await opened(x); await opened(y);
+    await CartService.put(pr.id, { id: X.id, name: 'Xan90' }, [{ name: 'Tea', qty: 1, price: 50 }]);
+
+    check('leave: non-member rejected', !(await ChatService.leavePool(pr.id, { id: C.id, name: 'C' })).ok);
+    await wait(300);
+    const sysEv = once(y, EV.messageNew);
+    const cartEv = once(y, EV.cartUpdate);
+    const left = await ChatService.leavePool(pr.id, { id: X.id, name: 'Xan90' });
+    check('leave: ok', left.ok, left);
+    const m = await sysEv;
+    check('leave: partner gets a system message by socket', m?.type === 'system' && m.text === 'left the pool' && m.senderId === X.id, m);
+    check('leave: cart locked + broadcast', (await cartEv)?.cart.locked === true);
+    const pair: any = await PairService.getById(pr.id);
+    check('leave: pair cancelled (declined) with cancelledBy', pair.status === 'declined' && !!pair.cancelledAt && pair.cancelledBy === X.id, pair);
+    const sum = await ChatService.summary(pr.id, Y.id);
+    check('leave: summary shows cancelled + who left', !!sum?.cancelledAt && sum.cancelledByName === 'Xan90', sum);
+    check('leave: no more messages or cart edits', !(await ChatService.send(pr.id, { id: Y.id, name: 'Yas90' }, { type: 'text', text: 'hello?', clientId: 'leave-after-0001' })).ok && !(await CartService.put(pr.id, { id: Y.id, name: 'Y' }, [{ name: 'a', qty: 1, price: 1 }])).ok);
+    const again = await ChatService.leavePool(pr.id, { id: Y.id, name: 'Y' });
+    check('leave: cannot leave twice', !again.ok && again.code === 409, again);
+
+    // push to an offline partner
+    const L = await fresh('91');
+    await PairService.updateStatus(L.pr.id, L.Y.id, 'accepted');
+    await AuthService.addPushToken(L.Y.id, 'ExponentPushToken[leave-test-token]');
+    const sent: any[] = [];
+    PushService.sender = async (msgs) => { sent.push(...msgs); return { data: msgs.map(() => ({ status: 'ok' })) }; };
+    await ChatService.leavePool(L.pr.id, { id: L.X.id, name: 'Xan91' });
+    await wait(200);
+    check('leave: offline partner gets a push', sent.length === 1 && sent[0].title === 'Xan91' && sent[0].body === 'left the pool' && sent[0].data.pairId === L.pr.id, sent);
+    x.disconnect(); y.disconnect();
   }
 
   // ---------- shared cart ----------

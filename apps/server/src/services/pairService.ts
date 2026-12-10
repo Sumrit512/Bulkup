@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { PairRequest, PairRequestStatus, Platform, ChatMessage, CartItem, UserCart } from '@bulkup/shared';
+import { PairRequest, PairRequestStatus, Platform, ChatMessage, CartItem, UserCart, POOL_DURATION_MINUTES } from '@bulkup/shared';
 import { PairRequestModel } from '../models/PairRequest';
 import { ChatMessageModel } from '../models/ChatMessage';
 import { PingModel } from '../models/Ping';
@@ -323,6 +323,7 @@ export class PairService {
     const memReq = inMemoryPairRequests.find((r) => r.id === requestId);
     if (memReq) {
       memReq.status = status;
+      if (status === 'accepted') memReq.expiresAt = new Date(now.getTime() + POOL_DURATION_MINUTES * 60_000);
       memReq.updatedAt = now;
       memReq.requestSeenByUser = { ...(memReq.requestSeenByUser || {}), [actorKey]: now };
     }
@@ -337,6 +338,7 @@ export class PairService {
             $set: {
               status,
               updatedAt: now,
+              ...(status === 'accepted' ? { expiresAt: new Date(now.getTime() + POOL_DURATION_MINUTES * 60_000) } : {}),
               [`requestSeenByUser.${actorKey}`]: now,
             },
           },
@@ -416,74 +418,111 @@ export class PairService {
     return { carts, locked: Boolean(pair.cartLocked) };
   }
 
-  /** Replace one user's own items. Returns 'locked' if the cart is locked. */
+  /**
+   * Replace one user's own items. Returns 'locked' if the cart is locked.
+   * Mongo is the source of truth when connected; the in-memory copy (kept for every pair) is mirrored.
+   */
   static async setUserCart(pairId: string, userId: string, items: CartItem[]): Promise<'ok' | 'locked' | 'missing'> {
     const now = new Date();
-    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
-    if (mem) {
-      if (mem.cartLocked) return 'locked';
+    const mirror = () => {
+      const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+      if (!mem) return;
       mem.cart = mem.cart || [];
       const mine = mem.cart.find((c: any) => c.userId === userId);
       if (mine) {
         mine.items = items;
         mine.updatedAt = now;
       } else mem.cart.push({ userId, items, updatedAt: now });
+    };
+
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId) && (await PairRequestModel.exists({ _id: pairId }))) {
+      const replaced = await PairRequestModel.updateOne(
+        { _id: pairId, cartLocked: { $ne: true }, 'cart.userId': userId },
+        { $set: { 'cart.$.items': items, 'cart.$.updatedAt': now } }
+      );
+      if (!replaced.matchedCount) {
+        const pushed = await PairRequestModel.updateOne(
+          { _id: pairId, cartLocked: { $ne: true }, 'cart.userId': { $ne: userId } },
+          { $push: { cart: { userId, items, updatedAt: now } } }
+        );
+        if (!pushed.matchedCount) return 'locked';
+      }
+      mirror();
       return 'ok';
     }
-    if (!isMongoConnected() || !mongoose.Types.ObjectId.isValid(pairId)) return 'missing';
-    const replaced = await PairRequestModel.updateOne(
-      { _id: pairId, cartLocked: { $ne: true }, 'cart.userId': userId },
-      { $set: { 'cart.$.items': items, 'cart.$.updatedAt': now } }
-    );
-    if (replaced.matchedCount) return 'ok';
-    const pushed = await PairRequestModel.updateOne(
-      { _id: pairId, cartLocked: { $ne: true }, 'cart.userId': { $ne: userId } },
-      { $push: { cart: { userId, items, updatedAt: now } } }
-    );
-    if (pushed.matchedCount) return 'ok';
-    const exists = await PairRequestModel.exists({ _id: pairId });
-    return exists ? 'locked' : 'missing';
+
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (!mem) return 'missing';
+    if (mem.cartLocked) return 'locked';
+    mirror();
+    return 'ok';
   }
 
   /** Stamp the delivery time once (idempotent). Returns true the first time. */
   static async markDelivered(pairId: string): Promise<boolean> {
     const now = new Date();
-    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
-    if (mem) {
-      if (mem.deliveredAt) return false;
-      mem.deliveredAt = now;
-      return true;
-    }
+    let first = false;
     if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
       const r = await PairRequestModel.updateOne({ _id: pairId, deliveredAt: null }, { $set: { deliveredAt: now } });
-      return r.modifiedCount > 0;
+      first = r.modifiedCount > 0;
     }
-    return false;
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem && !mem.deliveredAt) {
+      mem.deliveredAt = now;
+      first = first || !isMongoConnected();
+    }
+    return first;
   }
 
-  /** Delivered pairs the user belongs to (for savings stats). */
-  static async listDeliveredPairs(userId: string): Promise<any[]> {
-    const mine = (p: any) => p.requesterId === userId || p.targetUserId === userId;
-    const mem = inMemoryPairRequests.filter((p) => mine(p) && p.deliveredAt);
-    if (isMongoConnected()) {
-      const docs = await PairRequestModel.find({
-        $or: [{ requesterId: userId }, { targetUserId: userId }],
-        deliveredAt: { $ne: null },
-      }).lean();
-      return [...docs.map((d: any) => ({ ...d, id: d._id.toString() })), ...mem];
+  /**
+   * Leave the pool: lock the cart and mark the pair cancelled (status 'declined', the value the app already
+   * uses for a pair that is not going ahead) with cancelledAt/cancelledBy so a leave can be told apart.
+   */
+  static async cancelPair(pairId: string, userId: string): Promise<boolean> {
+    const pair = await this.getById(pairId);
+    if (!pair || (pair.requesterId !== userId && pair.targetUserId !== userId)) return false;
+    const now = new Date();
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem) Object.assign(mem, { status: 'declined', cancelledAt: now, cancelledBy: userId, cartLocked: true, updatedAt: now });
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+      await PairRequestModel.updateOne(
+        { _id: pairId },
+        { $set: { status: 'declined', cancelledAt: now, cancelledBy: userId, cartLocked: true } }
+      ).catch((err) => console.error('[PairService] cancelPair error:', err));
     }
-    return mem;
+    const updated: any = await this.getById(pairId);
+    if (updated) {
+      SocketService.emitPairEvent('pair:updated', enrichPairForUser(updated, pair.requesterId, []));
+    }
+    return true;
   }
 
   static async lockCart(pairId: string): Promise<void> {
     const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
     if (mem) mem.cartLocked = true;
-    else if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
       await PairRequestModel.updateOne({ _id: pairId }, { $set: { cartLocked: true } }).catch((err) =>
         console.error('[PairService] lockCart error:', err)
       );
     }
   }
+
+  /** Delivered pairs the user belongs to (for savings stats). */
+  static async listDeliveredPairs(userId: string): Promise<any[]> {
+    const mine = (p: any) => p.requesterId === userId || p.targetUserId === userId;
+    const byId = new Map<string, any>();
+    // the in-memory copy exists for every pair; Mongo (when connected) wins on conflict
+    for (const p of inMemoryPairRequests) if (mine(p) && p.deliveredAt) byId.set(p.id, p);
+    if (isMongoConnected()) {
+      const docs = await PairRequestModel.find({
+        $or: [{ requesterId: userId }, { targetUserId: userId }],
+        deliveredAt: { $ne: null },
+      }).lean();
+      for (const d of docs as any[]) byId.set(d._id.toString(), { ...d, id: d._id.toString() });
+    }
+    return Array.from(byId.values());
+  }
+
 
   /**
    * Lightweight membership list used by realtime code: every pair the user belongs to.

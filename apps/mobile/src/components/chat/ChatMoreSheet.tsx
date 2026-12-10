@@ -28,11 +28,15 @@ interface Props {
   onReport: (reason: ReportReason, note: string) => Promise<boolean>;
   /** Shown after the order is placed. */
   onMarkDelivered?: () => void;
+  /** Absent once the pool is cancelled or delivered. Resolves to an error message, or null. */
+  onLeave?: () => Promise<string | null>;
 }
 
-export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, platform, pairStatus, muted, blocked, onToggleMute, onToggleBlock, onReport, onMarkDelivered }) => {
+export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, platform, pairStatus, muted, blocked, onToggleMute, onToggleBlock, onReport, onMarkDelivered, onLeave }) => {
   const { colors } = useTheme();
-  const [step, setStep] = useState<'menu' | 'info' | 'report'>('menu');
+  const [step, setStep] = useState<'menu' | 'info' | 'report' | 'leave'>('menu');
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
@@ -41,6 +45,7 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
   useEffect(() => {
     if (visible) {
       setStep('menu');
+      setLeaveError(null);
       setReason(null);
       setNote('');
     }
@@ -54,7 +59,7 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
     </TouchableOpacity>
   );
 
-  const title = step === 'menu' ? partnerName : step === 'info' ? 'Pool info' : `Report ${partnerName}`;
+  const title = step === 'menu' ? partnerName : step === 'info' ? 'Pool info' : step === 'leave' ? 'Leave pool?' : `Report ${partnerName}`;
 
   const reportButton = (
     <PrimaryButton
@@ -71,8 +76,32 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
           />
   );
 
+  const leaveButtons = (
+    <View>
+      {leaveError ? <Text style={[styles.infoSub, { color: colors.status.declined, marginBottom: SP.sm }]}>{leaveError}</Text> : null}
+      <TouchableOpacity
+        disabled={leaving}
+        onPress={async () => {
+          if (!onLeave) return;
+          setLeaving(true);
+          const err = await onLeave();
+          setLeaving(false);
+          if (err) setLeaveError(err);
+          else onClose();
+        }}
+        style={[styles.leaveBtn, { backgroundColor: colors.status.declined }]}
+        accessibilityRole="button"
+      >
+        <Text style={[styles.leaveText, { color: colors.buttonText }]}>{leaving ? 'Leaving...' : 'Leave pool'}</Text>
+      </TouchableOpacity>
+      <TouchableOpacity onPress={() => setStep('menu')} style={styles.keepBtn} accessibilityRole="button">
+        <Text style={[styles.leaveText, { color: colors.textSecondary }]}>Stay in the pool</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
-    <ChatSheet visible={visible} title={title} footer={step === 'report' ? reportButton : undefined} onClose={onClose} onBack={step === 'menu' ? undefined : () => setStep('menu')}>
+    <ChatSheet visible={visible} title={title} footer={step === 'report' ? reportButton : step === 'leave' ? leaveButtons : undefined} onClose={onClose} onBack={step === 'menu' ? undefined : () => setStep('menu')}>
       {step === 'menu' && (
         <View>
           <Row icon="information-circle-outline" label="Pool info" onPress={() => setStep('info')} />
@@ -100,6 +129,7 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
             }}
           />
           <Row icon="flag-outline" label={`Report ${partnerName}`} danger onPress={() => setStep('report')} />
+          {onLeave && <Row icon="exit-outline" label="Leave pool" danger onPress={() => setStep('leave')} />}
         </View>
       )}
 
@@ -109,6 +139,12 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
           <Text style={[styles.infoSub, { color: colors.textSecondary }]}>Status: {pairStatus}</Text>
           <Text style={[styles.infoSub, { color: colors.textSecondary }]}>Free delivery from ₹{meta.defaultFreeThreshold}</Text>
         </View>
+      )}
+
+      {step === 'leave' && (
+        <Text style={[styles.infoSub, { color: colors.textSecondary, paddingBottom: SP.md }]}>
+          This cancels the pool for you and {partnerName}. The cart is locked and nobody can send more messages. {partnerName} is told that you left.
+        </Text>
       )}
 
       {step === 'report' && (
@@ -134,6 +170,9 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
 };
 
 const styles = StyleSheet.create({
+  leaveBtn: { minHeight: MIN_TOUCH, borderRadius: R.lg, alignItems: 'center', justifyContent: 'center' },
+  keepBtn: { minHeight: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
+  leaveText: { fontSize: 14, fontWeight: '700' },
   row: { flexDirection: 'row', alignItems: 'center', gap: SP.md, minHeight: MIN_TOUCH + 4 },
   rowText: { flex: 1, fontSize: 15, fontWeight: '500' },
   reason: { flexDirection: 'row', alignItems: 'center', gap: SP.md, minHeight: MIN_TOUCH, borderWidth: 1, borderRadius: R.lg, paddingHorizontal: SP.md, marginBottom: SP.sm },

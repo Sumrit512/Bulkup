@@ -146,7 +146,9 @@ export const MessageBubble: React.FC<Props> = React.memo(
     if (message.type === 'system') {
       const who = mine ? 'You' : partnerName;
       const t = message.text || '';
-      const line = t.startsWith('cleared')
+      const line = t === 'left the pool'
+        ? `${who} left the pool`
+        : t.startsWith('cleared')
         ? `${who} cleared ${mine ? 'your' : 'their'} items`
         : `${who} updated ${mine ? 'your' : 'their'} items, ${t}`;
       return (

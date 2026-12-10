@@ -310,7 +310,7 @@ export class ChatService {
     if (!suppressed) {
       SocketService.notifyNewMessage(publicMessage, pair, partnerId);
       // Push only when the partner has no live socket, has not muted this chat and is a real user.
-      if (!opts.system && !SocketService.isOnline(partnerId) && !(await PairService.isMutedBy(pairId, partnerId))) {
+      if ((!opts.system) && !SocketService.isOnline(partnerId) && !(await PairService.isMutedBy(pairId, partnerId))) {
         void PushService.notifyMessage(partnerId, sender.name, publicMessage, pairId);
       }
     }
@@ -503,6 +503,31 @@ export class ChatService {
     }
     SocketService.emitDeleted(pair, { pairId, messageId, deletedAt: now });
     return { ok: true, deletedAt: now, pair };
+  }
+
+  // ---------- leave pool ----------
+
+  /** Leave the pool: cancels the pair, locks the cart, tells the partner by socket and push. */
+  static async leavePool(
+    pairId: string,
+    user: { id: string; name: string }
+  ): Promise<{ ok: true } | { ok: false; error: string; code: number }> {
+    const pair: any = await this.assertMember(pairId, user.id);
+    if (!pair) return { ok: false, error: 'Not authorized for this conversation', code: 403 };
+    if (pair.cancelledAt) return { ok: false, error: 'This pool was already cancelled', code: 409 };
+    if (pair.deliveredAt) return { ok: false, error: 'This pool is already complete', code: 409 };
+    if (!(await PairService.cancelPair(pairId, user.id))) return { ok: false, error: 'Could not leave the pool', code: 500 };
+
+    const res = await this.send(pairId, user, { type: 'system', text: 'left the pool', clientId: crypto.randomUUID() }, { system: true });
+    void CartService.broadcast(pairId);
+
+    const partnerId = this.partnerOf(pair, user.id);
+    if (res.ok && !(await AuthService.hasBlocked(partnerId, user.id))) {
+      if (!SocketService.isOnline(partnerId) && !(await PairService.isMutedBy(pairId, partnerId))) {
+        void PushService.notifyMessage(partnerId, user.name, res.message, pairId);
+      }
+    }
+    return { ok: true };
   }
 
   // ---------- update (UPI payment status) ----------
