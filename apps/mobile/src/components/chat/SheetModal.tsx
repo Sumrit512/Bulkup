@@ -50,10 +50,14 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, children }) => {
     [drag]
   );
 
-  const translateY = Animated.add(
-    progress.interpolate({ inputRange: [0, 1], outputRange: [screenH, 0] }),
+  // Slide by animating a layout property (marginBottom), not a transform, so the sheet's real
+  // layout box always matches where it is drawn and hit-testing on Android can never drift.
+  const marginBottom = Animated.subtract(
+    progress.interpolate({ inputRange: [0, 1], outputRange: [-screenH, 0] }),
     drag
   );
+  const Shell: React.ComponentType<any> = Platform.OS === 'ios' ? KeyboardAvoidingView : View;
+  const shellProps = Platform.OS === 'ios' ? { behavior: 'padding' as const } : {};
 
   return (
     <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
@@ -61,12 +65,11 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, children }) => {
         style={{ width: screenW, height: screenH }}
         onLayout={(e) => { if (__DEV__) console.log('[SheetModal] root layout', e.nativeEvent.layout); }}
       >
-        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: SCRIM, opacity: progress }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
-        </Animated.View>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.kav, { width: screenW, height: screenH }]} pointerEvents="box-none">
+        <Animated.View style={[styles.backdrop, { backgroundColor: SCRIM, opacity: progress }]} pointerEvents="none" />
+        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+        <Shell {...shellProps} style={[styles.kav, { width: screenW, height: screenH }]} pointerEvents="box-none">
           <Animated.View
-            style={[styles.sheet, { width: screenW, maxHeight: Math.round(screenH * 0.85), backgroundColor: colors.surface, borderColor: colors.surfaceBorder, transform: [{ translateY }] }]}
+            style={[styles.sheet, { width: screenW, maxHeight: Math.round(screenH * 0.85), marginBottom, backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}
             onLayout={(e) => { if (__DEV__) console.log('[SheetModal] sheet layout', e.nativeEvent.layout); }}
           >
             <View {...pan.panHandlers} style={styles.handleArea}>
@@ -74,14 +77,15 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, children }) => {
             </View>
             {children}
           </Animated.View>
-        </KeyboardAvoidingView>
+        </Shell>
       </View>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  kav: { position: 'absolute', left: 0, top: 0, justifyContent: 'flex-end' },
+  backdrop: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, zIndex: 0 },
+  kav: { position: 'absolute', left: 0, top: 0, justifyContent: 'flex-end', zIndex: 1, elevation: 24 },
   sheet: {
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
