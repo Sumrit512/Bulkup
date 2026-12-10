@@ -24,7 +24,8 @@ import { MessageList, MessageListHandle } from '../components/chat/MessageList';
 import { Composer } from '../components/chat/Composer';
 import { ShareSheet } from '../components/chat/ShareSheet';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
-import { copyText, previewText, useKeyboardVisible } from '../components/chat/utils';
+import { Toast } from '../components/chat/Toast';
+import { copyText, messageToPlainText, previewText, useKeyboardVisible } from '../components/chat/utils';
 
 interface ChatScreenProps {
   pairRequest: PairRequest;
@@ -50,6 +51,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const [replyTo, setReplyTo] = useState<UiMessage | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [menuMsg, setMenuMsg] = useState<UiMessage | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   // Keep the Home unread badge cleared while this chat is open.
   useEffect(() => {
@@ -177,6 +179,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         />
       </KeyboardAvoidingView>
 
+      <Toast message={toast} onHide={() => setToast(null)} />
       <ShareSheet
         visible={shareOpen}
         onClose={() => setShareOpen(false)}
@@ -189,7 +192,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         mine={menuMsg?.senderId === myId}
         onClose={() => setMenuMsg(null)}
         onReply={onReply}
-        onCopy={(m) => void copyText(m.text)}
+        onCopy={(m) => void copyText(messageToPlainText(m)).then(() => setToast('Copied'))}
         onDelete={confirmDelete}
       />
     </SafeAreaView>

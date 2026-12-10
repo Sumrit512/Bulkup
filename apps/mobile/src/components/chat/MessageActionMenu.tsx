@@ -21,7 +21,7 @@ export const MessageActionMenu: React.FC<Props> = ({ message, mine, onClose, onR
   const deleted = Boolean(message.deletedAt);
   const pending = message.status === 'sending';
   const canReply = !deleted && !pending && message.status !== 'failed';
-  const canCopy = !deleted && Boolean(message.text);
+  const canCopy = !deleted && (Boolean(message.text) || Boolean(message.payload));
   const canDelete = mine && !deleted;
 
   const Item: React.FC<{ icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; danger?: boolean }> = ({

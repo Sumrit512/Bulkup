@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Keyboard, Linking, Platform, Share } from 'react-native';
+import { Keyboard, Linking, Platform } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import type { ItemsPayload, LocationPayload, SplitPayload, StatusPayload, UpiPayload } from '@bulkup/shared';
 import type { UiMessage } from '../../hooks/useChat';
 
 export const pad = (n: number) => String(n).padStart(2, '0');
@@ -121,16 +123,41 @@ export const formatDistance = (m: number) => (m < 1000 ? `${Math.round(m / 10) *
 
 export const formatINR = (n: number) => `₹${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
-/**
- * Copies text. No clipboard module ships with this project's Expo Go setup, so on native this opens the
- * system share sheet (which has "Copy"). On web it uses the async clipboard API.
- */
-export async function copyText(text: string): Promise<void> {
-  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-    await navigator.clipboard.writeText(text);
-    return;
+/** Readable text version of a message, used by Copy. */
+export function messageToPlainText(m: UiMessage): string {
+  if (m.deletedAt) return '';
+  switch (m.type) {
+    case 'items': {
+      const p = m.payload as ItemsPayload | null;
+      if (!p) return m.text;
+      return [...p.items.map((i) => `${i.name} x${i.qty} - ${formatINR(i.qty * i.price)}`), `Total ${formatINR(p.total)}`].join('\n');
+    }
+    case 'location': {
+      const p = m.payload as LocationPayload | null;
+      return p ? `${p.label} (${p.lat.toFixed(5)}, ${p.lng.toFixed(5)})` : m.text;
+    }
+    case 'upi': {
+      const p = m.payload as UpiPayload | null;
+      return p ? `Pay ${formatINR(p.amount)} to ${p.upiId}${p.payeeName ? ` (${p.payeeName})` : ''}` : m.text;
+    }
+    case 'split': {
+      const p = m.payload as SplitPayload | null;
+      if (!p) return m.text;
+      return [
+        ...p.shares.map((s) => `${s.name || 'Partner'}: ${formatINR(s.total)}`),
+        `Handling fee ${formatINR(p.handlingFee)} shared equally`,
+        `Total ${formatINR(p.total)}`,
+      ].join('\n');
+    }
+    case 'status':
+      return (m.payload as StatusPayload | null)?.text || m.text;
+    default:
+      return m.text;
   }
-  await Share.share({ message: text });
+}
+
+export async function copyText(text: string): Promise<void> {
+  if (text) await Clipboard.setStringAsync(text);
 }
 
 export async function openMap(lat: number, lng: number, label: string): Promise<void> {
