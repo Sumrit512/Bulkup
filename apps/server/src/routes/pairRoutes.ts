@@ -5,6 +5,8 @@ import {
   requireProfileName,
 } from '../middleware/auth';
 import { PairService } from '../services/pairService';
+import { CartService } from '../services/cartService';
+import { AuthService } from '../services/authService';
 import { ChatService } from '../services/chatService';
 import { ModerationService } from '../services/moderationService';
 import { PingService } from '../services/pingService';
@@ -190,6 +192,29 @@ router.get('/:id/summary', requireAuth, async (req: AuthenticatedRequest, res: R
     const summary = await ChatService.summary(req.params.id as string, req.user!.id);
     if (!summary) return res.status(403).json({ error: 'Not authorized for this conversation' });
     return res.json({ success: true, data: summary });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/pairs/:id/cart — the shared cart of this pair
+router.get('/:id/cart', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await CartService.get(req.params.id as string, req.user!.id);
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true, data: r.cart });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/pairs/:id/cart {items} — replace the caller's own items only
+router.put('/:id/cart', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const me = await AuthService.getUserById(req.user!.id);
+    const r = await CartService.put(req.params.id as string, { id: req.user!.id, name: me?.name || 'Neighbor' }, req.body?.items);
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true, data: r.cart });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

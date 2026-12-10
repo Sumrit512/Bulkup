@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { PairRequest, PairRequestStatus, Platform, ChatMessage } from '@bulkup/shared';
+import { PairRequest, PairRequestStatus, Platform, ChatMessage, CartItem, UserCart } from '@bulkup/shared';
 import { PairRequestModel } from '../models/PairRequest';
 import { ChatMessageModel } from '../models/ChatMessage';
 import { PingModel } from '../models/Ping';
@@ -401,6 +401,58 @@ export class PairService {
       ).catch((err) => console.error('[PairService] setMuted error:', err));
     }
     return true;
+  }
+
+  // ---------- shared cart storage ----------
+
+  static async getCartData(pairId: string): Promise<{ carts: UserCart[]; locked: boolean } | null> {
+    const pair: any = await this.getById(pairId);
+    if (!pair) return null;
+    const carts: UserCart[] = (pair.cart || []).map((c: any) => ({
+      userId: c.userId,
+      items: (c.items || []).map((i: any) => ({ id: i.id, name: i.name, qty: i.qty, price: i.price })),
+      updatedAt: c.updatedAt,
+    }));
+    return { carts, locked: Boolean(pair.cartLocked) };
+  }
+
+  /** Replace one user's own items. Returns 'locked' if the cart is locked. */
+  static async setUserCart(pairId: string, userId: string, items: CartItem[]): Promise<'ok' | 'locked' | 'missing'> {
+    const now = new Date();
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem) {
+      if (mem.cartLocked) return 'locked';
+      mem.cart = mem.cart || [];
+      const mine = mem.cart.find((c: any) => c.userId === userId);
+      if (mine) {
+        mine.items = items;
+        mine.updatedAt = now;
+      } else mem.cart.push({ userId, items, updatedAt: now });
+      return 'ok';
+    }
+    if (!isMongoConnected() || !mongoose.Types.ObjectId.isValid(pairId)) return 'missing';
+    const replaced = await PairRequestModel.updateOne(
+      { _id: pairId, cartLocked: { $ne: true }, 'cart.userId': userId },
+      { $set: { 'cart.$.items': items, 'cart.$.updatedAt': now } }
+    );
+    if (replaced.matchedCount) return 'ok';
+    const pushed = await PairRequestModel.updateOne(
+      { _id: pairId, cartLocked: { $ne: true }, 'cart.userId': { $ne: userId } },
+      { $push: { cart: { userId, items, updatedAt: now } } }
+    );
+    if (pushed.matchedCount) return 'ok';
+    const exists = await PairRequestModel.exists({ _id: pairId });
+    return exists ? 'locked' : 'missing';
+  }
+
+  static async lockCart(pairId: string): Promise<void> {
+    const mem: any = inMemoryPairRequests.find((r) => r.id === pairId);
+    if (mem) mem.cartLocked = true;
+    else if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pairId)) {
+      await PairRequestModel.updateOne({ _id: pairId }, { $set: { cartLocked: true } }).catch((err) =>
+        console.error('[PairService] lockCart error:', err)
+      );
+    }
   }
 
   /**

@@ -12,7 +12,10 @@ import {
   PairSummary,
   StatusPayload,
   UpiPayload,
+  PLATFORMS,
+  calculateCart,
   calculateSplit,
+  calculateSplitFromCart,
   derivePoolStage,
   normalizeMessage,
 } from '@bulkup/shared';
@@ -21,6 +24,7 @@ import { isMongoConnected } from '../config/db';
 import { AuthService } from './authService';
 import { PairService } from './pairService';
 import { PushService } from './pushService';
+import { CartService } from './cartService';
 import { SocketService } from './socketService';
 
 /** In-memory store, used only when MongoDB is not connected. */
@@ -65,9 +69,15 @@ function shapeFor(messages: Internal[], viewerId: string, viewerReceipts: boolea
 
 /** Validates + sanitises a client supplied message. Never trusts status, sender or timestamps. */
 function validate(
-  input: SendInput
+  input: SendInput,
+  allowSystem = false
 ): { ok: true; type: MessageType; text: string; payload: MessagePayload | null } | { ok: false; error: string } {
   const type = (input.type || 'text') as MessageType;
+  if (type === 'system' && allowSystem) {
+    const text = typeof input.text === 'string' ? input.text.trim() : '';
+    if (!text || text.length > 200) return { ok: false, error: 'Invalid system text' };
+    return { ok: true, type, text, payload: null };
+  }
   if (!CLIENT_TYPES.includes(type)) return { ok: false, error: 'Unsupported message type' };
 
   if (type === 'text') {
@@ -209,12 +219,13 @@ export class ChatService {
   static async send(
     pairId: string,
     sender: { id: string; name: string },
-    input: SendInput
+    input: SendInput,
+    opts: { system?: boolean } = {}
   ): Promise<SendResult> {
     const pair = await this.assertMember(pairId, sender.id);
     if (!pair) return fail('Not authorized for this conversation', 403);
 
-    const v = validate(input);
+    const v = validate(input, Boolean(opts.system));
     if (!v.ok) return fail(v.error);
 
     const partnerId = this.partnerOf(pair, sender.id);
@@ -241,7 +252,11 @@ export class ChatService {
         [pair.requesterId]: pair.requesterName,
         [pair.targetUserId]: pair.targetUserName || 'Partner',
       };
-      payload = calculateSplit(messages, [pair.requesterId, pair.targetUserId], names);
+      const cartData = await PairService.getCartData(pairId);
+      payload =
+        cartData && cartData.carts.length > 0
+          ? calculateSplitFromCart(cartData.carts, [pair.requesterId, pair.targetUserId], names)
+          : calculateSplit(messages, [pair.requesterId, pair.targetUserId], names);
     }
 
     const deliverNow = !suppressed && (SocketService.isOnline(partnerId) || this.isDemoBot(pair, partnerId));
@@ -285,9 +300,15 @@ export class ChatService {
     if (!suppressed) {
       SocketService.notifyNewMessage(publicMessage, pair, partnerId);
       // Push only when the partner has no live socket, has not muted this chat and is a real user.
-      if (!SocketService.isOnline(partnerId) && !(await PairService.isMutedBy(pairId, partnerId))) {
+      if (!opts.system && !SocketService.isOnline(partnerId) && !(await PairService.isMutedBy(pairId, partnerId))) {
         void PushService.notifyMessage(partnerId, sender.name, publicMessage, pairId);
       }
+    }
+
+    // Posting "Order placed" locks the shared cart for both users.
+    if (v.type === 'status' && (v.payload as StatusPayload | null)?.stage === 'ordered') {
+      await PairService.lockCart(pairId);
+      void CartService.broadcast(pairId);
     }
 
     // A demo neighbour answering means they "saw" everything so far.
@@ -476,27 +497,49 @@ export class ChatService {
     if (!pair) return null;
     const { messages } = await this.list(pairId, { viewerId });
     const live = messages.filter((m) => !m.deletedAt);
-    const perUser = [pair.requesterId, pair.targetUserId].map((userId) => ({
-      userId,
-      itemsTotal: round2(
-        live
-          .filter((m) => m.type === 'items' && m.senderId === userId)
-          .reduce((a, m) => a + ((m.payload as ItemsPayload | null)?.total || 0), 0)
-      ),
-    }));
-    const itemCount = live
-      .filter((m) => m.type === 'items')
-      .reduce((a, m) => a + ((m.payload as ItemsPayload | null)?.items || []).reduce((n, i) => n + i.qty, 0), 0);
+    const ids: [string, string] = [pair.requesterId, pair.targetUserId];
     const names: Record<string, string> = {
       [pair.requesterId]: pair.requesterName,
       [pair.targetUserId]: pair.targetUserName || 'Partner',
     };
+    const cartData = await PairService.getCartData(pairId);
+    const fromCart = Boolean(cartData && cartData.carts.length > 0);
+
+    let perUser: Array<{ userId: string; itemsTotal: number }>;
+    let cartTotal: number;
+    let itemCount: number;
+    let split;
+    let stage = derivePoolStage(live);
+    if (fromCart && cartData) {
+      const calc = calculateCart(cartData.carts, ids, PLATFORMS[pair.platform]?.defaultFreeThreshold ?? 0);
+      perUser = calc.perUser.map((u) => ({ userId: u.userId, itemsTotal: u.subtotal }));
+      cartTotal = calc.total;
+      itemCount = calc.itemCount;
+      split = calculateSplitFromCart(cartData.carts, ids, names);
+      if (itemCount > 0 && stage === 'paired') stage = 'items';
+    } else {
+      perUser = ids.map((userId) => ({
+        userId,
+        itemsTotal: round2(
+          live
+            .filter((m) => m.type === 'items' && m.senderId === userId)
+            .reduce((a, m) => a + ((m.payload as ItemsPayload | null)?.total || 0), 0)
+        ),
+      }));
+      cartTotal = round2(perUser.reduce((a, u) => a + u.itemsTotal, 0));
+      itemCount = live
+        .filter((m) => m.type === 'items')
+        .reduce((a, m) => a + ((m.payload as ItemsPayload | null)?.items || []).reduce((n, i) => n + i.qty, 0), 0);
+      split = calculateSplit(live, ids, names);
+    }
+    if (cartData?.locked && (stage === 'paired' || stage === 'items')) stage = 'ordered';
     return {
-      cartTotal: round2(perUser.reduce((a, u) => a + u.itemsTotal, 0)),
+      cartTotal,
       itemCount,
-      stage: derivePoolStage(live),
+      stage,
       perUser,
-      split: calculateSplit(live, [pair.requesterId, pair.targetUserId], names),
+      split,
+      fromCart,
       muted: await PairService.isMutedBy(pairId, viewerId),
       blockedByMe: await AuthService.hasBlocked(viewerId, this.partnerOf(pair, viewerId)),
     };

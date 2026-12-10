@@ -135,6 +135,8 @@ export interface PairRequest {
   status: PairRequestStatus;
   isDemo?: boolean;
   message?: string;
+  cart?: UserCart[];
+  cartLocked?: boolean;
   unseenMessageCount?: number;
   isRequestSeen?: boolean;
   lastMessageAt?: string | Date;
@@ -222,6 +224,8 @@ export interface PairSummary {
   stage: PoolStage;
   perUser: Array<{ userId: string; itemsTotal: number }>;
   split: SplitPayload;
+  /** True when totals come from the shared cart rather than legacy items cards. */
+  fromCart?: boolean;
   /** Whether the requesting user muted this chat. */
   muted: boolean;
   /** Whether the requesting user blocked the partner. */
@@ -250,7 +254,13 @@ export const SOCKET_EVENTS = {
   chatRead: 'chat:read',
   presenceUpdate: 'presence:update',
   presenceGet: 'presence:get',
+  cartUpdate: 'cart:update',
 } as const;
+
+export interface CartUpdateEvent {
+  pairId: string;
+  cart: PairCartState;
+}
 
 export interface MessageSendRequest {
   pairId: string;
@@ -382,3 +392,97 @@ export const APP_CONFIG = {
   defaultRadiusMeters: 100,
   defaultPingDurationMinutes: 45,
 };
+
+
+// ---------- shared cart ----------
+
+export interface CartItem {
+  id: string;
+  name: string;
+  qty: number;
+  price: number;
+}
+export interface UserCart {
+  userId: string;
+  items: CartItem[];
+  updatedAt?: string | Date;
+}
+export const CART_LIMITS = {
+  maxItems: 30,
+  maxNameLength: 60,
+  minQty: 1,
+  maxQty: 99,
+  maxPrice: 100000,
+} as const;
+
+export interface CartCalc {
+  perUser: Array<{ userId: string; subtotal: number; itemCount: number }>;
+  /** Sum of both subtotals (before the handling fee). */
+  total: number;
+  itemCount: number;
+  handlingFee: number;
+  handlingShare: number;
+  grandTotal: number;
+  freeThreshold: number;
+  /** 0 to 1 */
+  freeProgress: number;
+  remainingForFree: number;
+  isFree: boolean;
+}
+export interface PairCartState {
+  carts: UserCart[];
+  locked: boolean;
+  calc: CartCalc;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Subtotals, combined total, item count, handling fee share and free-delivery progress. */
+export function calculateCart(
+  carts: UserCart[] | undefined | null,
+  userIds: [string, string],
+  freeThreshold: number
+): CartCalc {
+  const perUser = userIds.map((userId) => {
+    const items = (carts || []).find((c) => c.userId === userId)?.items || [];
+    return {
+      userId,
+      subtotal: r2(items.reduce((a, i) => a + (Number(i.qty) || 0) * (Number(i.price) || 0), 0)),
+      itemCount: items.reduce((a, i) => a + (Number(i.qty) || 0), 0),
+    };
+  });
+  const total = r2(perUser.reduce((a, u) => a + u.subtotal, 0));
+  const handlingShare = r2(SPLIT_HANDLING_FEE / 2);
+  const threshold = Math.max(0, freeThreshold || 0);
+  return {
+    perUser,
+    total,
+    itemCount: perUser.reduce((a, u) => a + u.itemCount, 0),
+    handlingFee: SPLIT_HANDLING_FEE,
+    handlingShare,
+    grandTotal: r2(total + SPLIT_HANDLING_FEE),
+    freeThreshold: threshold,
+    freeProgress: threshold > 0 ? Math.min(1, total / threshold) : 1,
+    remainingForFree: Math.max(0, r2(threshold - total)),
+    isFree: threshold > 0 && total >= threshold,
+  };
+}
+
+/** Split bill from the cart. Reuses calculateSplit by presenting each user's cart as one items message. */
+export function calculateSplitFromCart(
+  carts: UserCart[] | undefined | null,
+  userIds: [string, string],
+  names: Record<string, string> = {}
+): SplitPayload {
+  const pseudo = userIds.map((userId) => {
+    const items = (carts || []).find((c) => c.userId === userId)?.items || [];
+    return {
+      senderId: userId,
+      senderName: names[userId] || '',
+      type: 'items' as MessageType,
+      payload: { items: items.map((i) => ({ name: i.name, qty: i.qty, price: i.price })), total: 0 } as ItemsPayload,
+      deletedAt: null,
+    };
+  });
+  return calculateSplit(pseudo, userIds, names);
+}

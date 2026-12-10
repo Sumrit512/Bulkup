@@ -3,11 +3,13 @@ import { Server as SocketIOServer, Socket } from 'socket.io';
 import {
   AutoMatchResult,
   ChatMessage,
+  CartUpdateEvent,
   ChatReadRequest,
   MessageDeleteEvent,
   MessageSendAck,
   MessageSendRequest,
   MessageStatusEvent,
+  PairCartState,
   PairRequest,
   PresenceUpdate,
   SOCKET_EVENTS as EV,
@@ -89,6 +91,12 @@ export class SocketService {
 
   static emitStatus(toUserId: string, event: MessageStatusEvent) {
     this.io?.to(`user:${toUserId}`).emit(EV.messageStatus, event);
+  }
+
+  static emitCart(pair: PairRequest, cart: PairCartState) {
+    if (!this.io) return;
+    const event: CartUpdateEvent = { pairId: pair.id, cart };
+    this.io.to(`user:${pair.requesterId}`).to(`user:${pair.targetUserId}`).emit(EV.cartUpdate, event);
   }
 
   static emitDeleted(pair: PairRequest, event: MessageDeleteEvent) {

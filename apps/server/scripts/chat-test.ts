@@ -12,6 +12,7 @@ import { SocketService } from '../src/services/socketService';
 import { AuthService } from '../src/services/authService';
 import { PairService } from '../src/services/pairService';
 import { ChatService, chatMemory } from '../src/services/chatService';
+import { CartService } from '../src/services/cartService';
 import { ModerationService } from '../src/services/moderationService';
 import { PushService } from '../src/services/pushService';
 import { connectTestDB, isMongoConnected } from '../src/config/db';
@@ -347,6 +348,79 @@ async function setupMongo(): Promise<boolean> {
     check('summary stage + split', sum?.stage === 'ordered' && sum.split.total === expected + 12 && sum.perUser.length === 2, sum);
     check('summary reports mute/block state', sum?.muted === false && sum?.blockedByMe === false);
     check('non-member gets no summary', (await ChatService.summary(pr.id, C.id)) === null);
+  }
+
+  // ---------- shared cart ----------
+  {
+    const { X, Y, pr } = await fresh('60');
+    const x = sock(port, X.token);
+    const y = sock(port, Y.token);
+    await opened(x); await opened(y);
+    const xu = { id: X.id, name: 'Xan60' };
+    const yu = { id: Y.id, name: 'Yas60' };
+    const it = (name: string, qty: number, price: number) => ({ name, qty, price });
+
+    const gotX = once(x, EV.cartUpdate);
+    const gotY = once(y, EV.cartUpdate);
+    const r1 = await CartService.put(pr.id, xu, [it('Milk', 2, 30), it('Bread', 1, 40)]);
+    const [ex, ey] = [await gotX, await gotY];
+    check('cart: put ok, ids assigned', r1.ok && r1.cart.carts[0].items.every((i) => !!i.id), r1);
+    check('cart: both users receive cart:update', ex?.pairId === pr.id && ey?.pairId === pr.id && ex.cart.calc.total === 100 && ey.cart.calc.total === 100, { ex, ey });
+
+    const r2 = await CartService.put(pr.id, yu, [it('Eggs', 1, 90)]);
+    const mine = r2.ok ? r2.cart.carts.find((c) => c.userId === X.id)!.items : [];
+    check('cart: only my own items are replaced', r2.ok && mine.length === 2 && r2.cart.calc.total === 190, r2);
+    const g = await CartService.get(pr.id, Y.id);
+    check('cart: GET returns both lists + calc', g.ok && g.cart.carts.length === 2 && g.cart.calc.itemCount === 4 && g.cart.calc.handlingShare === 6, g);
+
+    const sysMsgs = (await ChatService.list(pr.id, { viewerId: X.id })).messages.filter((m) => m.type === 'system');
+    check('cart: one system message per change, no items card', sysMsgs.length === 2 && sysMsgs[0].text === '3 items, ₹100', sysMsgs);
+    const same = await CartService.put(pr.id, xu, [it('Milk', 2, 30), it('Bread', 1, 40)]);
+    check('cart: unchanged save posts no extra message', same.ok && (await ChatService.list(pr.id, { viewerId: X.id })).messages.filter((m) => m.type === 'system').length === 2);
+
+    check('cart: 31 items rejected', !(await CartService.put(pr.id, xu, Array.from({ length: 31 }, () => it('a', 1, 1)))).ok);
+    check('cart: qty 100 rejected', !(await CartService.put(pr.id, xu, [it('a', 100, 1)])).ok);
+    check('cart: qty 0 rejected', !(await CartService.put(pr.id, xu, [it('a', 0, 1)])).ok);
+    check('cart: 61 char name rejected', !(await CartService.put(pr.id, xu, [it('x'.repeat(61), 1, 1)])).ok);
+    check('cart: price 100001 rejected', !(await CartService.put(pr.id, xu, [it('a', 1, 100001)])).ok);
+    check('cart: negative price rejected', !(await CartService.put(pr.id, xu, [it('a', 1, -1)])).ok);
+
+    const outsider = await CartService.put(pr.id, { id: C.id, name: 'C' }, [it('a', 1, 1)]);
+    check('cart: non-member rejected (put)', !outsider.ok && outsider.code === 403, outsider);
+    check('cart: non-member rejected (get)', !(await CartService.get(pr.id, C.id)).ok);
+
+    // old items cards are ignored once the pair has cart data
+    await ChatService.send(pr.id, xu, { type: 'items', payload: { items: [{ name: 'Old', qty: 1, price: 999 }] }, clientId: 'cart-oldcard-0001' });
+    const sum = await ChatService.summary(pr.id, X.id);
+    check('cart: summary reads the cart, not the cards', sum?.fromCart === true && sum.cartTotal === 190 && sum.itemCount === 4, sum);
+    const sp = await ChatService.send(pr.id, xu, { type: 'split', clientId: 'cart-split-00001' });
+    check('cart: split bill reads the cart', sp.ok && (sp.message.payload as any).shares[0].total === 106 && (sp.message.payload as any).shares[1].total === 96, sp);
+
+    // blocked users are rejected, unblock restores
+    await ModerationService.block(X.id, Y.id, true);
+    check('cart: blocked user rejected', !(await CartService.put(pr.id, yu, [it('z', 1, 1)])).ok);
+    check('cart: blocker rejected while blocking', !(await CartService.put(pr.id, xu, [it('z', 1, 1)])).ok);
+    check('cart: blocked user cannot read the cart', !(await CartService.get(pr.id, Y.id)).ok);
+    await ModerationService.block(X.id, Y.id, false);
+    check('cart: unblock restores editing', (await CartService.put(pr.id, yu, [it('Eggs', 1, 90)])).ok);
+
+    // order placed locks
+    await wait(300);
+    const lockEv = once(y, EV.cartUpdate);
+    await ChatService.send(pr.id, xu, { type: 'status', payload: { stage: 'ordered', text: 'Order placed' }, clientId: 'cart-ordered-0001' });
+    const le = await lockEv;
+    check('cart: order placed broadcasts locked cart', le?.cart.locked === true, le);
+    const locked = await CartService.put(pr.id, xu, [it('late', 1, 1)]);
+    check('cart: locked cart rejects changes', !locked.ok && locked.code === 409, locked);
+    const sum2 = await ChatService.summary(pr.id, Y.id);
+    check('cart: totals unchanged after the rejected edit', sum2?.cartTotal === 190 && sum2.stage === 'ordered', sum2);
+
+    // legacy pair without cart data still counts its items cards
+    const L = await fresh('61');
+    await ChatService.send(L.pr.id, { id: L.X.id, name: 'x' }, { type: 'items', payload: { items: [{ name: 'Old', qty: 1, price: 50 }] }, clientId: 'cart-legacy-00001' });
+    const ls = await ChatService.summary(L.pr.id, L.X.id);
+    check('cart: pair with no cart data counts old items cards', ls?.fromCart === false && ls.cartTotal === 50, ls);
+    x.disconnect(); y.disconnect();
   }
 
   a.disconnect(); c.disconnect();
