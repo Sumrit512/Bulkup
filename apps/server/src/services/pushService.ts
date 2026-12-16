@@ -1,4 +1,4 @@
-import { ChatMessage, ItemsPayload, StatusPayload, UpiPayload } from '@bulkup/shared';
+import { ChatMessage, ImagePayload, ItemsPayload, StatusPayload, UpiPayload } from '@bulkup/shared';
 import { AuthService } from './authService';
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
@@ -13,6 +13,12 @@ export function pushBody(m: Pick<ChatMessage, 'type' | 'text' | 'payload'>): str
       return 'sent an items card';
     case 'location':
       return 'shared a drop-off point';
+    case 'image': {
+      const caption = (m.payload as ImagePayload | null)?.caption?.replace(/\s+/g, ' ').trim();
+      if (!caption) return 'sent a photo';
+      const line = `sent a photo: ${caption}`;
+      return line.length > 100 ? `${line.slice(0, 99)}…` : line;
+    }
     case 'upi':
       return `requested ₹${(m.payload as UpiPayload | null)?.amount ?? ''}`.trim();
     case 'split':

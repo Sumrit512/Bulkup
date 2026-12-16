@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Keyboard, Linking, Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import type { ItemsPayload, LocationPayload, SplitPayload, StatusPayload, UpiPayload } from '@bulkup/shared';
+import type { ImagePayload, ItemsPayload, LocationPayload, SplitPayload, StatusPayload, UpiPayload } from '@bulkup/shared';
 import type { UiMessage } from '../../hooks/useChat';
 
 export const pad = (n: number) => String(n).padStart(2, '0');
@@ -77,10 +77,14 @@ export function buildRows(messages: UiMessage[], myId: string): ListRow[] {
   return forward.reverse();
 }
 
-export function useKeyboardVisible(): boolean {
+export function useKeyboardVisible(ignoreShow = false): boolean {
   const [visible, setVisible] = useState(false);
+  const ignoreShowRef = useRef(ignoreShow);
+  ignoreShowRef.current = ignoreShow;
   useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setVisible(true));
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => {
+      if (!ignoreShowRef.current) setVisible(true);
+    });
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setVisible(false));
     return () => {
       show.remove();
@@ -102,6 +106,10 @@ export function previewText(m: Pick<UiMessage, 'type' | 'text' | 'deletedAt' | '
       return 'Payment request';
     case 'split':
       return 'Split bill summary';
+    case 'image': {
+      const c = (m.payload as ImagePayload | null)?.caption?.trim();
+      return c ? `📷 ${c}` : '📷 Photo';
+    }
     case 'status':
       return m.text || 'Order update';
     default:
@@ -149,6 +157,8 @@ export function messageToPlainText(m: UiMessage): string {
         `Total ${formatINR(p.total)}`,
       ].join('\n');
     }
+    case 'image':
+      return (m.payload as ImagePayload | null)?.caption || '';
     case 'status':
       return (m.payload as StatusPayload | null)?.text || m.text;
     default:

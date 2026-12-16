@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import {
   CHAT_LIMITS,
   ChatMessage,
+  ImagePayload,
   ItemsPayload,
   LocationPayload,
   MessagePayload,
@@ -44,7 +45,8 @@ export type SendResult =
   | { ok: true; message: ChatMessage; created: boolean }
   | { ok: false; error: string; code: number };
 
-const CLIENT_TYPES: MessageType[] = ['text', 'items', 'location', 'upi', 'status', 'split'];
+const CLIENT_TYPES: MessageType[] = ['text', 'items', 'location', 'upi', 'status', 'split', 'image'];
+const IMAGE_DATA_URI_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
 const STAGES = ['paired', 'items', 'ordered', 'delivered'];
 
 const fail = (error: string, code = 400): SendResult => ({ ok: false, error, code });
@@ -137,6 +139,29 @@ function validate(
     if (!text || text.length > CHAT_LIMITS.maxLabelLength) return { ok: false, error: 'Invalid status text' };
     const payload: StatusPayload = { stage, text };
     return { ok: true, type, text, payload };
+  }
+
+  if (type === 'image') {
+    const uri = typeof raw.uri === 'string' ? raw.uri.trim() : '';
+    if (!IMAGE_DATA_URI_RE.test(uri)) {
+      return { ok: false, error: 'Invalid image format (only JPEG, PNG, or WebP supported)' };
+    }
+    if (uri.length > CHAT_LIMITS.maxImageDataLength) {
+      return { ok: false, error: 'Image is too large (max ~2 MB)' };
+    }
+    const caption =
+      typeof raw.caption === 'string'
+        ? raw.caption.trim().slice(0, CHAT_LIMITS.maxCaptionLength)
+        : '';
+    const w = num(raw.width);
+    const h = num(raw.height);
+    const payload: ImagePayload = {
+      uri,
+      ...(Number.isFinite(w) && w > 0 ? { width: Math.round(w) } : {}),
+      ...(Number.isFinite(h) && h > 0 ? { height: Math.round(h) } : {}),
+      ...(caption ? { caption } : {}),
+    };
+    return { ok: true, type, text: caption || 'Photo', payload };
   }
 
   // 'split': the payload is computed server-side from the items cards in this chat.
@@ -310,7 +335,12 @@ export class ChatService {
     if (!suppressed) {
       SocketService.notifyNewMessage(publicMessage, pair, partnerId);
       // Push only when the partner has no live socket, has not muted this chat and is a real user.
-      if ((!opts.system) && !SocketService.isOnline(partnerId) && !(await PairService.isMutedBy(pairId, partnerId))) {
+      if (
+        !opts.system &&
+        !SocketService.isOnline(partnerId) &&
+        !(await PairService.isMutedBy(pairId, partnerId)) &&
+        !(await PairService.isDeletedBy(pairId, partnerId))
+      ) {
         void PushService.notifyMessage(partnerId, sender.name, publicMessage, pairId);
       }
     }
@@ -515,7 +545,7 @@ export class ChatService {
     const pair: any = await this.assertMember(pairId, user.id);
     if (!pair) return { ok: false, error: 'Not authorized for this conversation', code: 403 };
     if (pair.cancelledAt) return { ok: false, error: 'This pool was already cancelled', code: 409 };
-    if (pair.deliveredAt) return { ok: false, error: 'This pool is already complete', code: 409 };
+    if (pair.deliveredAt || pair.status === 'completed') return { ok: false, error: 'This pool is already complete', code: 409 };
     if (!(await PairService.cancelPair(pairId, user.id))) return { ok: false, error: 'Could not leave the pool', code: 500 };
 
     const res = await this.send(pairId, user, { type: 'system', text: 'left the pool', clientId: crypto.randomUUID() }, { system: true });

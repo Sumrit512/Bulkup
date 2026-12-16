@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { Animated, PanResponder, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
@@ -9,7 +9,9 @@ import { LocationCard } from './cards/LocationCard';
 import { UpiCard } from './cards/UpiCard';
 import { StatusCard } from './cards/StatusCard';
 import { SplitCard } from './cards/SplitCard';
+import { ImageCard } from './cards/ImageCard';
 import { formatTime, previewText } from './utils';
+import { USE_NATIVE_DRIVER, useSpringEntrance } from './motion';
 
 const SWIPE_THRESHOLD = 60;
 const RADIUS = 16;
@@ -30,7 +32,7 @@ interface Props {
   onJumpTo: (messageId: string) => void;
 }
 
-const CARD_TYPES = ['items', 'location', 'upi', 'status', 'split'];
+const CARD_TYPES = ['items', 'location', 'upi', 'status', 'split', 'image'];
 
 export const MessageBubble: React.FC<Props> = React.memo(
   ({ message, mine, myId, firstInGroup, lastInGroup, partnerName, replyTarget, animateIn, onReply, onLongPress, onRetry, onJumpTo }) => {
@@ -38,11 +40,20 @@ export const MessageBubble: React.FC<Props> = React.memo(
     const deleted = Boolean(message.deletedAt);
     const isCard = !deleted && CARD_TYPES.includes(message.type || 'text') && !!message.payload;
 
-    // entry animation: 150ms fade + slide
-    const enter = useRef(new Animated.Value(animateIn ? 0 : 1)).current;
-    useEffect(() => {
-      if (animateIn) Animated.timing(enter, { toValue: 1, duration: 150, useNativeDriver: true }).start();
-    }, [animateIn, enter]);
+    // Spring entrance + soft tactile press squish
+    const { opacity: enterOpacity, translateY: enterY, scale: enterScale } = useSpringEntrance(
+      Boolean(animateIn),
+      { offsetY: 18, initialScale: 0.92, friction: 6.5, tension: 95, duration: 180 }
+    );
+    const pressScale = useRef(new Animated.Value(1)).current;
+    const springPress = (toValue: number, friction = 6, tension = 160) => {
+      Animated.spring(pressScale, {
+        toValue,
+        friction,
+        tension,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }).start();
+    };
 
     // swipe right to reply
     const dx = useRef(new Animated.Value(0)).current;
@@ -90,6 +101,8 @@ export const MessageBubble: React.FC<Props> = React.memo(
             return <StatusCard {...common} />;
           case 'split':
             return <SplitCard {...common} myId={myId} />;
+          case 'image':
+            return <ImageCard {...common} onLongPress={() => onLongPress(message)} />;
         }
       }
       return (
@@ -166,8 +179,8 @@ export const MessageBubble: React.FC<Props> = React.memo(
     return (
       <Animated.View
         style={{
-          opacity: enter,
-          transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+          opacity: enterOpacity,
+          transform: [{ translateY: enterY }, { scale: enterScale }],
           marginTop: firstInGroup ? 8 : 3,
         }}
       >
@@ -181,12 +194,14 @@ export const MessageBubble: React.FC<Props> = React.memo(
             </View>
           </Animated.View>
           <Animated.View
-            style={[styles.wrap, { transform: [{ translateX: dx }] }]}
+            style={[styles.wrap, { transform: [{ translateX: dx }, { scale: pressScale }] }]}
             {...pan.panHandlers}
           >
             <Pressable
               onLongPress={() => onLongPress(message)}
               onPress={failed ? () => onRetry(message) : undefined}
+              onPressIn={() => springPress(0.97, 7, 220)}
+              onPressOut={() => springPress(1, 5, 130)}
               delayLongPress={300}
               accessibilityLabel={`${mine ? 'You' : partnerName}: ${previewText(message)}`}
             >

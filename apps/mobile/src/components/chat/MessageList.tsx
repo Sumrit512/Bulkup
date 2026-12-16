@@ -146,7 +146,7 @@ export const MessageList = forwardRef<MessageListHandle, Props>(
           initialNumToRender={18}
           windowSize={9}
         />
-        {scrolledUp && <ScrollToBottomButton unread={unread} onPress={scrollToBottom} />}
+        <ScrollToBottomButton visible={scrolledUp} unread={unread} onPress={scrollToBottom} />
       </View>
     );
   }

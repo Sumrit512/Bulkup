@@ -4,7 +4,7 @@ import {
   requireAuth,
   requireProfileName,
 } from '../middleware/auth';
-import { PairService } from '../services/pairService';
+import { PairPlatformMismatchError, PairService } from '../services/pairService';
 import { CartService } from '../services/cartService';
 import { RatingService } from '../services/ratingService';
 import { AuthService } from '../services/authService';
@@ -60,6 +60,9 @@ router.post(
 
       return res.status(201).json({ success: true, data: pairReq });
     } catch (err: any) {
+      if (err instanceof PairPlatformMismatchError) {
+        return res.status(err.statusCode).json({ error: err.code, message: err.message });
+      }
       return res.status(500).json({ error: err.message });
     }
   }
@@ -125,6 +128,9 @@ router.patch('/:id/respond', requireAuth, async (req: AuthenticatedRequest, res:
 
     return res.json({ success: true, data: updated });
   } catch (err: any) {
+    if (err instanceof PairPlatformMismatchError) {
+      return res.status(err.statusCode).json({ error: err.code, message: err.message });
+    }
     return res.status(500).json({ error: err.message });
   }
 });
@@ -207,6 +213,17 @@ router.patch('/:id/messages/:messageId', requireAuth, async (req: AuthenticatedR
 router.post('/:id/rating', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const r = await RatingService.submit(req.params.id as string, req.user!.id, req.body?.stars, req.body?.comment);
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /api/pairs/:id/chat — remove a completed order chat from caller's chat list
+router.delete('/:id/chat', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await PairService.deleteChat(req.params.id as string, req.user!.id);
     if (!r.ok) return res.status(r.code).json({ error: r.error });
     return res.json({ success: true });
   } catch (err: any) {

@@ -18,7 +18,9 @@ interface Props {
  */
 export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children }) => {
   const { colors } = useTheme();
-  const { width: screenW, height: screenH } = useWindowDimensions();
+  const { height: screenH } = useWindowDimensions();
+  const [rootHeight, setRootHeight] = useState(0);
+  const modalH = rootHeight > 0 ? rootHeight : screenH;
   const [mounted, setMounted] = useState(visible);
   const progress = useRef(new Animated.Value(0)).current; // 0 hidden, 1 shown
   const drag = useRef(new Animated.Value(0)).current;
@@ -33,7 +35,14 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
     if (visible) {
       setMounted(true);
       drag.setValue(0);
-      Animated.timing(progress, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+      Animated.spring(progress, {
+        toValue: 1,
+        damping: 22,
+        stiffness: 260,
+        mass: 0.85,
+        overshootClamping: true,
+        useNativeDriver: false,
+      }).start();
     } else if (mounted) {
       Animated.timing(progress, { toValue: 0, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: false }).start(({ finished }) => {
         if (finished) setMounted(false);
@@ -56,7 +65,7 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
       const measure = rootRef.current?.measureInWindow;
       if (rootRef.current && measure) {
         rootRef.current.measureInWindow((_x, y, _w, h) => {
-          const overlap = Math.max(0, Math.round(y + (h || screenH) - keyboardTop));
+          const overlap = Math.max(0, Math.round(y + (h || modalH) - keyboardTop));
           apply(overlap || e.endCoordinates.height);
         });
       } else apply(e.endCoordinates.height);
@@ -68,7 +77,7 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
       kb.setValue(0);
       setKbHeight(0);
     };
-  }, [mounted, kb, screenH]);
+  }, [mounted, kb, modalH]);
 
   const pan = useMemo(
     () =>
@@ -78,7 +87,7 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
         onPanResponderMove: (_e, g) => drag.setValue(Math.max(0, g.dy)),
         onPanResponderRelease: (_e, g) => {
           if (g.dy > 90 || g.vy > 0.9) closeRef.current();
-          else Animated.spring(drag, { toValue: 0, useNativeDriver: false }).start();
+          else Animated.spring(drag, { toValue: 0, damping: 22, stiffness: 260, overshootClamping: true, useNativeDriver: false }).start();
         },
       }),
     [drag]
@@ -87,7 +96,7 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
   // Slide by animating a layout property (marginBottom), not a transform, so the sheet's real
   // layout box always matches where it is drawn and hit-testing on Android can never drift.
   const marginBottom = Animated.add(
-    Animated.subtract(progress.interpolate({ inputRange: [0, 1], outputRange: [-screenH, 0] }), drag),
+    Animated.subtract(progress.interpolate({ inputRange: [0, 1], outputRange: [-modalH, 0], extrapolate: 'clamp' }), drag),
     kb
   );
 
@@ -96,15 +105,26 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
       <View
         ref={rootRef}
         collapsable={false}
-        style={{ width: screenW, height: screenH }}
-        onLayout={(e) => { if (__DEV__) console.log('[SheetModal] root layout', e.nativeEvent.layout); }}
+        style={styles.root}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          if (h > 0) setRootHeight((prev) => (prev === h ? prev : h));
+        }}
       >
-        <Animated.View style={[styles.backdrop, { backgroundColor: SCRIM, opacity: progress }]} pointerEvents="none" />
+        <Animated.View
+          style={[
+            styles.backdrop,
+            {
+              backgroundColor: SCRIM,
+              opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
+            },
+          ]}
+          pointerEvents="none"
+        />
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
-        <View style={[styles.kav, { width: screenW, height: screenH }]} pointerEvents="box-none">
+        <View style={styles.kav} pointerEvents="box-none">
           <Animated.View
-            style={[styles.sheet, { width: screenW, maxHeight: Math.max(240, Math.round(screenH - kbHeight - topInset - 24)), marginBottom, backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}
-            onLayout={(e) => { if (__DEV__) console.log('[SheetModal] sheet layout', e.nativeEvent.layout); }}
+            style={[styles.sheet, { maxHeight: Math.max(240, Math.round(modalH - kbHeight - topInset - 24)), marginBottom, backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}
           >
             <View {...pan.panHandlers} style={styles.handleArea}>
               <View style={[styles.handle, { backgroundColor: colors.surfaceBorder }]} />
@@ -119,9 +139,11 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
 };
 
 const styles = StyleSheet.create({
+  root: { flex: 1 },
   backdrop: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, zIndex: 0 },
-  kav: { position: 'absolute', left: 0, top: 0, justifyContent: 'flex-end', zIndex: 1, elevation: 24 },
+  kav: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, justifyContent: 'flex-end', zIndex: 1, elevation: 24 },
   sheet: {
+    alignSelf: 'stretch',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderWidth: 1,

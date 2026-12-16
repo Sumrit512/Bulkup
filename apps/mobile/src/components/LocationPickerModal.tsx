@@ -1,16 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import * as Location from 'expo-location';
 import { MIN_TOUCH, R, SP, TYPE } from '../theme/spacing';
 import { Sheet, SheetInput, SheetLabel } from './Sheet';
 import { useTheme } from '../context/ThemeContext';
+import { useLocation } from '../context/LocationContext';
 
 interface LocationPickerModalProps {
   visible: boolean;
   onClose: () => void;
   currentAddress: string;
   onSelectLocation: (lat: number, lng: number, addressName: string) => void;
-  onUseCurrentGps: () => Promise<void>;
+  onUseCurrentGps: () => Promise<boolean>;
 }
 
 interface PopularHub {
@@ -39,9 +40,16 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   onUseCurrentGps,
 }) => {
   const { colors } = useTheme();
+  const { errorMsg: gpsError, isLoading: gpsBusy } = useLocation();
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      setSearchError(null);
+    }
+  }, [visible]);
 
   const handleSearch = async () => {
     const q = searchQuery.trim();
@@ -60,7 +68,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       } else {
         setSearchError(`No coordinates found for "${q}". Try picking a popular hub below.`);
       }
-    } catch (err: any) {
+    } catch {
       setSearchError('Could not geocode this location. Select a hub below or check network.');
     } finally {
       setIsSearching(false);
@@ -68,16 +76,22 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   };
 
   const handlePickHub = (hub: PopularHub) => {
+    setSearchError(null);
     onSelectLocation(hub.lat, hub.lng, `${hub.name}, ${hub.city}`);
     onClose();
   };
 
   const handleUseGps = async () => {
+    setSearchError(null);
     setIsSearching(true);
-    await onUseCurrentGps();
+    const ok = await onUseCurrentGps();
     setIsSearching(false);
-    onClose();
+    if (ok) {
+      onClose();
+    }
   };
+
+  const busy = isSearching || gpsBusy;
 
   return (
     <Sheet
@@ -91,17 +105,25 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         style={[styles.gpsButton, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}
         onPress={handleUseGps}
         activeOpacity={0.8}
-        disabled={isSearching}
+        disabled={busy}
       >
         <Text style={styles.gpsIcon}>🛰️</Text>
         <View style={{ flex: 1 }}>
           <Text style={[styles.gpsTitle, { color: colors.textPrimary }]}>Use my real GPS location</Text>
           <Text style={[styles.gpsSubtitle, { color: colors.textSecondary }]}>
-            Auto-detect current device coordinates
+            {busy ? 'Detecting device coordinates...' : 'Auto-detect current device coordinates'}
           </Text>
         </View>
-        <Text style={[styles.gpsArrow, { color: colors.accentText }]}>→</Text>
+        {busy ? (
+          <ActivityIndicator size="small" color={colors.accentText} />
+        ) : (
+          <Text style={[styles.gpsArrow, { color: colors.accentText }]}>→</Text>
+        )}
       </TouchableOpacity>
+
+      {gpsError ? (
+        <Text style={[styles.errorText, { color: colors.status.declined }]}>{gpsError}</Text>
+      ) : null}
 
       {/* Custom Search Input */}
       <SheetLabel>Or search any area</SheetLabel>
@@ -121,7 +143,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
           style={[styles.searchBtn, { backgroundColor: colors.primaryAccent }]}
           onPress={handleSearch}
           activeOpacity={0.8}
-          disabled={isSearching}
+          disabled={busy}
         >
           {isSearching ? (
             <ActivityIndicator size="small" color={colors.buttonText} />

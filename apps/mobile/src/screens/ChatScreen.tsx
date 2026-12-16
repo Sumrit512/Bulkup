@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   BackHandler,
   KeyboardAvoidingView,
   Platform as RNPlatform,
@@ -39,6 +40,7 @@ import { BlockedBanner } from '../components/chat/BlockedBanner';
 import { api } from '../services/api';
 import { setActiveChatForNotifications } from '../services/push';
 import { copyText, messageToPlainText, previewText, useKeyboardVisible } from '../components/chat/utils';
+import { useSpringEntrance } from '../components/chat/motion';
 
 interface ChatScreenProps {
   pairRequest: PairRequest;
@@ -48,7 +50,7 @@ interface ChatScreenProps {
 export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) => {
   const { colors, isDark } = useTheme();
   const { user } = useAuth();
-  const { setActiveChatPairId, markChatSeen } = usePings();
+  const { setActiveChatPairId, markChatSeen, deletePairChat } = usePings();
 
   const myId = user?.id || '';
   const isRequester = pairRequest.requesterId === myId;
@@ -57,7 +59,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const meta = PLATFORMS[pairRequest.platform] || PLATFORMS.blinkit;
 
   const chat = useChat({ pairId: pairRequest.id, myId, myName: user?.name || 'You', partnerId });
-  const keyboardOpen = useKeyboardVisible();
+  const screenMotion = useSpringEntrance(true, {
+    offsetY: 16,
+    initialScale: 0.985,
+    friction: 8,
+    tension: 95,
+    duration: 190,
+  });
 
   const listRef = useRef<MessageListHandle>(null);
   const [text, setText] = useState('');
@@ -69,7 +77,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   const [cartOpen, setCartOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
-  const [shareStep, setShareStep] = useState<'grid' | 'location' | 'upi'>('grid');
+  const [shareStep, setShareStep] = useState<'grid' | 'location' | 'upi' | 'photo'>('grid');
+  const anySheetOpen = shareOpen || moreOpen || cartOpen || profileOpen || doneOpen || Boolean(menuMsg);
+  const keyboardOpen = useKeyboardVisible(anySheetOpen);
   const { height: windowHeight } = useWindowDimensions();
   const [toast, setToast] = useState<string | null>(null);
 
@@ -118,12 +128,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     [chat, replyTo]
   );
 
-  const openShare = (step: 'grid' | 'location' | 'upi' = 'grid') => {
+  const openShare = (step: 'grid' | 'location' | 'upi' | 'photo' = 'grid') => {
     setShareStep(step);
     setShareOpen(true);
   };
 
-  const anySheetOpen = shareOpen || moreOpen || cartOpen || profileOpen || doneOpen || Boolean(menuMsg);
   // Pool timer: re-evaluated every 30 seconds. An order placed (or delivered) pool never expires.
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -132,6 +141,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   }, []);
   const expiresAt = chat.summary?.expiresAt ? new Date(chat.summary.expiresAt).getTime() : null;
   const cancelled = Boolean(chat.summary?.cancelledAt);
+  const isCompleted = stage === 'delivered' || pairRequest.status === 'completed' || Boolean(pairRequest.deliveredAt);
   const orderPlaced = stage === 'ordered' || stage === 'delivered';
   const expired = !cancelled && !orderPlaced && expiresAt != null && now >= expiresAt;
   const timeLeft =
@@ -166,6 +176,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
     return err;
   };
   const markDelivered = () => sendAndScroll({ type: 'status', payload: { stage: 'delivered', text: 'Delivered' } });
+  const handleDeleteChat = async (): Promise<string | null> => {
+    const err = await deletePairChat(pairRequest.id);
+    if (!err) {
+      setMoreOpen(false);
+      onBack();
+    }
+    return err;
+  };
 
   // "Order done" sheet: once per user per pool, and reopenable from the Rate button until rated.
   const canRate = stage === 'delivered' && chat.summary != null && !chat.summary.ratedByMe;
@@ -194,7 +212,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
   };
 
   const showQuick =
-    text.trim().length === 0 && !anySheetOpen && !emojiOpen && !poolClosed && !(keyboardOpen && windowHeight < 600);
+    text.trim().length === 0 && !emojiOpen && !poolClosed && !(keyboardOpen && windowHeight < 600);
 
   const handleSend = () => {
     const t = text.trim();
@@ -277,7 +295,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onMore={() => setMoreOpen(true)}
         onProfile={() => setProfileOpen(true)}
       />
-      <KeyboardAvoidingView style={styles.flex} behavior={RNPlatform.OS === 'ios' ? 'padding' : undefined}>
+      <Animated.View
+        style={[
+          styles.flex,
+          {
+            opacity: screenMotion.opacity,
+            transform: [{ translateY: screenMotion.translateY }, { scale: screenMotion.scale }],
+          },
+        ]}
+      >
+      <KeyboardAvoidingView style={styles.flex} enabled={!anySheetOpen} behavior={RNPlatform.OS === 'ios' ? 'padding' : undefined}>
         <PoolProgress
           platform={pairRequest.platform}
           stage={stage}
@@ -349,6 +376,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           onChangeText={handleChangeText}
           onSend={handleSend}
           onPlus={() => openShare('grid')}
+          onPhoto={() => openShare('photo')}
           onBlur={chat.stopTyping}
           emojiOpen={emojiOpen}
           onEmojiOpenChange={setEmojiOpen}
@@ -357,6 +385,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         />
         )}
       </KeyboardAvoidingView>
+      </Animated.View>
 
       <Toast message={toast} onHide={() => setToast(null)} />
       <ChatMoreSheet
@@ -371,7 +400,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onToggleBlock={toggleBlock}
         onReport={sendReport}
         onMarkDelivered={stage === 'ordered' && !cancelled ? markDelivered : undefined}
-        onLeave={cancelled || stage === 'delivered' ? undefined : leavePool}
+        onLeave={cancelled || isCompleted || expired || orderPlaced || pairRequest.cartLocked ? undefined : leavePool}
+        onDeleteChat={isCompleted || cancelled || expired || pairRequest.status === 'declined' ? handleDeleteChat : undefined}
       />
       <CartSheet
         visible={cartOpen}

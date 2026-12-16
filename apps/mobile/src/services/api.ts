@@ -271,18 +271,13 @@ export const api = {
    * Accept, decline, or complete a pair request
    */
   async respondToPairRequest(requestId: string, status: PairRequestStatus): Promise<boolean> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/pairs/${requestId}/respond`, {
-        method: 'PATCH',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ status }),
-      });
-      const json = await parseJsonOrThrow<{ success: boolean }>(res);
-      return !!json.success;
-    } catch (err) {
-      console.warn('[API] Could not respond to pair request:', err);
-      return false;
-    }
+    const res = await fetch(`${API_BASE_URL}/api/pairs/${requestId}/respond`, {
+      method: 'PATCH',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ status }),
+    });
+    const json = await parseJsonOrThrow<{ success: boolean }>(res);
+    return !!json.success;
   },
 
   /**
@@ -516,6 +511,20 @@ export const api = {
       return null;
     } catch (err: any) {
       return err?.message || 'Could not send report';
+    }
+  },
+
+  /** Remove a completed order chat from the caller's list. Returns null on success, else an error message. */
+  async deletePairChat(pairRequestId: string): Promise<string | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/pairs/${pairRequestId}/chat`, {
+        method: 'DELETE',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+      });
+      await parseJsonOrThrow<{ success: boolean }>(res);
+      return null;
+    } catch (err: any) {
+      return err?.message || 'Could not delete chat';
     }
   },
 

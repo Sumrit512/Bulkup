@@ -11,6 +11,7 @@ interface PairRequestModalProps {
   ping: Ping | null;
   onClose: () => void;
   onConfirm: (ping: Ping, message: string) => Promise<boolean>;
+  restrictionReason?: string | null;
 }
 
 const DEFAULT_MESSAGE = 'Hey! Want to combine our orders and split delivery?';
@@ -56,6 +57,7 @@ export const PairRequestModal: React.FC<PairRequestModalProps> = ({
   ping,
   onClose,
   onConfirm,
+  restrictionReason,
 }) => {
   const { colors } = useTheme();
   const [message, setMessage] = useState<string>(DEFAULT_MESSAGE);
@@ -107,9 +109,9 @@ export const PairRequestModal: React.FC<PairRequestModalProps> = ({
       }
       footer={
         <PrimaryButton
-          label={isSending ? 'Sending...' : 'Send Combine Request'}
+          label={isSending ? 'Sending...' : restrictionReason ? 'Same App Ping Active' : 'Send Combine Request'}
           onPress={handleSend}
-          disabled={isSending}
+          disabled={isSending || Boolean(restrictionReason)}
           loading={isSending}
         />
       }
@@ -208,6 +210,20 @@ export const PairRequestModal: React.FC<PairRequestModalProps> = ({
         ) : null}
       </View>
 
+      {restrictionReason ? (
+        <View
+          style={[
+            styles.restrictionBanner,
+            { backgroundColor: colors.surfaceLight, borderColor: colors.status.declined },
+          ]}
+        >
+          <Ionicons name="alert-circle-outline" size={18} color={colors.status.declined} />
+          <Text style={[TYPE.caption, { color: colors.textPrimary, flex: 1 }]}>
+            {restrictionReason}
+          </Text>
+        </View>
+      ) : null}
+
       {/* 3. Your Message Section */}
       <SheetLabel>Your message</SheetLabel>
       <SheetInput
@@ -289,6 +305,15 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     marginHorizontal: SP.md,
+  },
+  restrictionBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SP.sm,
+    marginTop: SP.md,
+    padding: SP.md,
+    borderRadius: R.card,
+    borderWidth: 1,
   },
   input: {
     minHeight: 84,

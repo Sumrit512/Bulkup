@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'reac
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { MIN_TOUCH, R, SCRIM, SP } from '../../theme/spacing';
+import type { ImagePayload } from '@bulkup/shared';
 import type { UiMessage } from '../../hooks/useChat';
 import { previewText } from './utils';
 
@@ -21,7 +22,11 @@ export const MessageActionMenu: React.FC<Props> = ({ message, mine, onClose, onR
   const deleted = Boolean(message.deletedAt);
   const pending = message.status === 'sending';
   const canReply = !deleted && !pending && message.status !== 'failed';
-  const canCopy = !deleted && (Boolean(message.text) || Boolean(message.payload));
+  const canCopy =
+    !deleted &&
+    (message.type === 'image'
+      ? Boolean((message.payload as ImagePayload | null)?.caption)
+      : Boolean(message.text) || Boolean(message.payload));
   const canDelete = mine && !deleted;
 
   const Item: React.FC<{ icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; danger?: boolean }> = ({

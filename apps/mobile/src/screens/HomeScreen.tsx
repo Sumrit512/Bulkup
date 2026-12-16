@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Alert,
   RefreshControl,
   ActivityIndicator,
   SafeAreaView,
@@ -37,7 +38,16 @@ export const HomeScreen: React.FC<{
 }> = ({ onNavigateToMyPings, onOpenChat }) => {
   const { colors, isDark } = useTheme();
   const { user, hasName } = useAuth();
-  const { addressName, latitude, longitude, setManualLocation, refreshLocation } = useLocation();
+  const {
+    addressName,
+    latitude,
+    longitude,
+    isLoading: isLocating,
+    errorMsg: locationError,
+    locationSource,
+    setManualLocation,
+    refreshLocation,
+  } = useLocation();
   const {
     pings,
     radiusMeters,
@@ -51,6 +61,7 @@ export const HomeScreen: React.FC<{
     isLoading,
     createPing,
     requestPair,
+    getPlatformRestrictionReason,
     seedDemo,
     pairRequests,
     unseenCount,
@@ -67,6 +78,19 @@ export const HomeScreen: React.FC<{
   const [profileRequireMsg, setProfileRequireMsg] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<'create' | { type: 'pair'; ping: Ping } | null>(null);
   const [selectedPingForPair, setSelectedPingForPair] = useState<Ping | null>(null);
+
+  const handleSelectPingForPair = (ping: Ping) => {
+    const restriction = getPlatformRestrictionReason(ping.platform, 'send');
+    if (restriction) {
+      if (RNPlatform.OS === 'web' && typeof window !== 'undefined') {
+        window.alert(`Same App Orders Only\n\n${restriction}`);
+      } else {
+        Alert.alert('Same App Orders Only', restriction);
+      }
+      return;
+    }
+    runOrRequireName({ type: 'pair', ping }, () => setSelectedPingForPair(ping));
+  };
 
   const runOrRequireName = (
     action: 'create' | { type: 'pair'; ping: Ping },
@@ -134,7 +158,7 @@ export const HomeScreen: React.FC<{
             activeOpacity={0.7}
           >
             <Text style={[styles.locationSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-              📍 {addressName}
+              {isLocating && locationSource === 'default' ? '📍 Locating GPS...' : `📍 ${addressName}`}
             </Text>
             <View
               style={[
@@ -178,6 +202,22 @@ export const HomeScreen: React.FC<{
           </TouchableOpacity>
         </View>
       </View>
+
+      {locationError && locationSource === 'default' && (
+        <TouchableOpacity
+          style={[
+            styles.namePromptBanner,
+            { backgroundColor: colors.surfaceLight, borderColor: colors.status.pending },
+          ]}
+          onPress={() => setLocationModalVisible(true)}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.namePromptText, { color: colors.textPrimary }]} numberOfLines={1}>
+            📍 Using fallback location — enable GPS or set area
+          </Text>
+          <Text style={[styles.namePromptCta, { color: colors.accentText }]}>Fix ›</Text>
+        </TouchableOpacity>
+      )}
 
       {!hasName && (
         <TouchableOpacity
@@ -276,7 +316,7 @@ export const HomeScreen: React.FC<{
 
         {/* Active Paired Order Banner (Quick 1-tap Chat Access) */}
         {pairRequests
-          .filter((r) => r.status === 'accepted')
+          .filter((r) => r.status === 'accepted' && !r.deliveredAt && !r.cancelledAt)
           .slice(0, 1)
           .map((pair) => {
             const isMe = pair.requesterId === user?.id;
@@ -337,9 +377,7 @@ export const HomeScreen: React.FC<{
           <RadarScanner
             radiusMeters={radiusMeters}
             pings={pings}
-            onSelectPing={(ping) =>
-              runOrRequireName({ type: 'pair', ping }, () => setSelectedPingForPair(ping))
-            }
+            onSelectPing={handleSelectPingForPair}
           />
         ) : (
           <FreeMapView
@@ -347,9 +385,7 @@ export const HomeScreen: React.FC<{
             longitude={longitude}
             radiusMeters={radiusMeters}
             pings={pings}
-            onSelectPing={(ping) =>
-              runOrRequireName({ type: 'pair', ping }, () => setSelectedPingForPair(ping))
-            }
+            onSelectPing={handleSelectPingForPair}
           />
         )}
 
@@ -396,9 +432,8 @@ export const HomeScreen: React.FC<{
             <PingCard
               key={ping.id}
               ping={ping}
-              onRequestPair={(p) =>
-                runOrRequireName({ type: 'pair', ping: p }, () => setSelectedPingForPair(p))
-              }
+              restrictionReason={getPlatformRestrictionReason(ping.platform, 'send')}
+              onRequestPair={handleSelectPingForPair}
             />
           ))
         )}
@@ -493,6 +528,11 @@ export const HomeScreen: React.FC<{
       <PairRequestModal
         visible={!!selectedPingForPair}
         ping={selectedPingForPair}
+        restrictionReason={
+          selectedPingForPair
+            ? getPlatformRestrictionReason(selectedPingForPair.platform, 'send')
+            : null
+        }
         onClose={() => setSelectedPingForPair(null)}
         onConfirm={async (ping, msg) => {
           return await requestPair(ping, msg);

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
+import { USE_NATIVE_DRIVER, useSpringEntrance } from './motion';
 
 const DOT = 7;
 
@@ -8,15 +9,22 @@ const DOT = 7;
 export const TypingBubble: React.FC = () => {
   const { colors } = useTheme();
   const dots = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;
+  const { opacity, translateY, scale } = useSpringEntrance(true, {
+    offsetY: 10,
+    initialScale: 0.85,
+    friction: 6.5,
+    tension: 110,
+    duration: 160,
+  });
 
   useEffect(() => {
     const loops = dots.map((v, i) =>
       Animated.loop(
         Animated.sequence([
-          Animated.delay(i * 150),
-          Animated.timing(v, { toValue: 1, duration: 300, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-          Animated.timing(v, { toValue: 0, duration: 300, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-          Animated.delay(1200 - 600 - i * 150),
+          Animated.delay(i * 140),
+          Animated.timing(v, { toValue: 1, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(v, { toValue: 0, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.delay(1100 - 560 - i * 140),
         ])
       )
     );
@@ -25,7 +33,10 @@ export const TypingBubble: React.FC = () => {
   }, [dots]);
 
   return (
-    <View style={styles.row} accessibilityLabel="Partner is typing">
+    <Animated.View
+      style={[styles.row, { opacity, transform: [{ translateY }, { scale }] }]}
+      accessibilityLabel="Partner is typing"
+    >
       <View style={[styles.bubble, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
         {dots.map((v, i) => (
           <Animated.View
@@ -35,13 +46,16 @@ export const TypingBubble: React.FC = () => {
               {
                 backgroundColor: colors.textMuted,
                 opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }),
-                transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) }],
+                transform: [
+                  { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }) },
+                  { scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.15] }) },
+                ],
               },
             ]}
           />
         ))}
       </View>
-    </View>
+    </Animated.View>
   );
 };
 

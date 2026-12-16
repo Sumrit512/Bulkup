@@ -204,6 +204,7 @@ export class SocketService {
     if (this.io) return this.io;
 
     const io = new SocketIOServer(httpServer, {
+      maxHttpBufferSize: 5 * 1024 * 1024,
       cors: {
         origin: '*',
         methods: ['GET', 'POST', 'PATCH'],
@@ -318,6 +319,11 @@ export class SocketService {
       targets = targets.to(`user:${pairRequest.targetUserId}`);
     }
     targets.emit(event, pairRequest);
+  }
+
+  static emitPairDeleted(userId: string, pairId: string) {
+    if (!this.io || !userId || !pairId) return;
+    this.io.to(`user:${userId}`).emit('pair:deleted', { pairId });
   }
 
   static emitChatMessage(

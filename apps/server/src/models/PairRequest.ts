@@ -25,6 +25,7 @@ const PairRequestSchema = new Schema(
     },
     isDemo: { type: Boolean, default: false },
     mutedBy: { type: [String], default: [] },
+    deletedBy: { type: [String], default: [] },
     message: { type: String, default: '' },
     cart: {
       type: [
@@ -63,6 +64,7 @@ const PairRequestSchema = new Schema(
         delete ret._id;
         delete ret.__v;
         delete ret.mutedBy;
+        delete ret.deletedBy;
         delete ret.lastReadAtByUser;
         delete ret.requestSeenByUser;
         return ret;

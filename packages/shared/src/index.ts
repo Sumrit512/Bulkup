@@ -145,12 +145,13 @@ export interface PairRequest {
   isRequestSeen?: boolean;
   lastMessageAt?: string | Date;
   lastMessageSenderId?: string;
+  lastMessageText?: string;
   createdAt: string | Date;
   updatedAt?: string | Date;
 }
 
 export type MessageStatus = 'sent' | 'delivered' | 'read';
-export type MessageType = 'text' | 'items' | 'location' | 'upi' | 'status' | 'system' | 'split';
+export type MessageType = 'text' | 'items' | 'location' | 'upi' | 'status' | 'system' | 'split' | 'image';
 
 export interface ChatItem {
   name: string;
@@ -194,12 +195,19 @@ export interface SplitPayload {
   handlingFee: number;
   total: number;
 }
+export interface ImagePayload {
+  uri: string;
+  width?: number;
+  height?: number;
+  caption?: string;
+}
 export type MessagePayload =
   | ItemsPayload
   | LocationPayload
   | UpiPayload
   | StatusPayload
   | SplitPayload
+  | ImagePayload
   | Record<string, unknown>;
 
 export interface ChatMessage {
@@ -255,6 +263,8 @@ export const CHAT_LIMITS = {
   maxItems: 20,
   maxItemNameLength: 80,
   maxLabelLength: 200,
+  maxImageDataLength: 3_000_000,
+  maxCaptionLength: 500,
   pageSize: 30,
   maxPageSize: 100,
 } as const;
@@ -584,4 +594,39 @@ export interface UserStats {
   pairsCompleted: number;
   ratingAvg: number;
   ratingCount: number;
+}
+
+/** Single-line chat preview text for conversation lists. */
+export function formatMessagePreview(m: {
+  text?: string | null;
+  type?: MessageType | string;
+  payload?: MessagePayload | Record<string, unknown> | null;
+  deletedAt?: string | Date | null;
+}): string {
+  if (m.deletedAt) return 'This message was deleted';
+  const payload = (m.payload || {}) as Record<string, any>;
+  switch (m.type) {
+    case 'items':
+      return typeof payload.total === 'number' && payload.total > 0
+        ? `Cart items · ₹${Math.round(payload.total)}`
+        : 'Shared cart items';
+    case 'location':
+      return payload.label ? `📍 ${String(payload.label)}` : '📍 Drop location';
+    case 'upi':
+      return typeof payload.amount === 'number' && payload.amount > 0
+        ? `UPI request · ₹${Math.round(payload.amount)}`
+        : 'UPI payment';
+    case 'split':
+      return typeof payload.total === 'number' && payload.total > 0
+        ? `Split bill · ₹${Math.round(payload.total)}`
+        : 'Split bill';
+    case 'status':
+      return String(payload.text || m.text || 'Order status updated');
+    case 'image':
+      return payload.caption ? `📷 ${String(payload.caption)}` : '📷 Photo';
+    case 'system':
+      return String(m.text || 'Pool update');
+    default:
+      return String(m.text || '').trim();
+  }
 }

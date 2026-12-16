@@ -1,8 +1,9 @@
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { MIN_TOUCH, SP } from '../../theme/spacing';
+import { SpringPressable, useSpringEntrance } from './motion';
 
 interface Props {
   name: string;
@@ -13,8 +14,25 @@ interface Props {
 /** Shown above the composer while replying. */
 export const ReplyPreview: React.FC<Props> = ({ name, preview, onCancel }) => {
   const { colors } = useTheme();
+  const { opacity, translateY, scale } = useSpringEntrance(true, {
+    offsetY: 12,
+    initialScale: 0.96,
+    friction: 7,
+    tension: 110,
+    duration: 150,
+  });
   return (
-    <View style={[styles.wrap, { backgroundColor: colors.surface, borderTopColor: colors.surfaceBorder }]}>
+    <Animated.View
+      style={[
+        styles.wrap,
+        {
+          backgroundColor: colors.surface,
+          borderTopColor: colors.surfaceBorder,
+          opacity,
+          transform: [{ translateY }, { scale }],
+        },
+      ]}
+    >
       <View style={[styles.bar, { backgroundColor: colors.primaryAccent }]} />
       <View style={styles.text}>
         <Text style={[styles.name, { color: colors.accentText }]} numberOfLines={1}>
@@ -24,10 +42,10 @@ export const ReplyPreview: React.FC<Props> = ({ name, preview, onCancel }) => {
           {preview}
         </Text>
       </View>
-      <TouchableOpacity onPress={onCancel} style={styles.close} accessibilityRole="button" accessibilityLabel="Cancel reply">
+      <SpringPressable onPress={onCancel} contentStyle={styles.close} accessibilityRole="button" accessibilityLabel="Cancel reply">
         <Ionicons name="close" size={20} color={colors.textMuted} />
-      </TouchableOpacity>
-    </View>
+      </SpringPressable>
+    </Animated.View>
   );
 };
 

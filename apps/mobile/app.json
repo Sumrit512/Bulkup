@@ -19,7 +19,8 @@
       },
       "permissions": [
         "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION"
+        "ACCESS_COARSE_LOCATION",
+        "CAMERA"
       ]
     },
     "web": {
@@ -29,6 +30,13 @@
     },
     "plugins": [
       "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow CartPool to access your photos so you can share images in chat.",
+          "cameraPermission": "Allow CartPool to use your camera so you can share photos in chat."
+        }
+      ],
       [
         "expo-location",
         {

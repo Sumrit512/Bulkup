@@ -10,6 +10,7 @@ interface PingCardProps {
   onRequestPair: (ping: Ping) => void;
   isOwnPing?: boolean;
   onCancel?: (pingId: string) => void;
+  restrictionReason?: string | null;
 }
 
 export const PingCard: React.FC<PingCardProps> = ({
@@ -17,6 +18,7 @@ export const PingCard: React.FC<PingCardProps> = ({
   onRequestPair,
   isOwnPing = false,
   onCancel,
+  restrictionReason,
 }) => {
   const { colors, isDark } = useTheme();
   const meta = PLATFORMS[ping.platform] || PLATFORMS.blinkit;
@@ -118,12 +120,26 @@ export const PingCard: React.FC<PingCardProps> = ({
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
-            style={[styles.pairBtn, { backgroundColor: colors.primaryAccent }]}
+            style={[
+              styles.pairBtn,
+              restrictionReason
+                ? {
+                    backgroundColor: colors.surfaceLight,
+                    borderColor: colors.surfaceBorder,
+                    borderWidth: 1,
+                  }
+                : { backgroundColor: colors.primaryAccent },
+            ]}
             onPress={() => onRequestPair(ping)}
             activeOpacity={0.8}
           >
-            <Text style={[styles.pairBtnText, { color: colors.buttonText }]}>
-              Combine Cart
+            <Text
+              style={[
+                styles.pairBtnText,
+                { color: restrictionReason ? colors.textMuted : colors.buttonText },
+              ]}
+            >
+              {restrictionReason ? 'Same app only' : 'Combine Cart'}
             </Text>
           </TouchableOpacity>
         )}

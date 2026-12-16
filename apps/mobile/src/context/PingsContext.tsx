@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Platform as RNPlatform } from 'react-native';
 import {
   AutoMatchResult,
   ChatMessage,
@@ -17,6 +17,8 @@ import {
   PairRequestStatus,
   Ping,
   Platform,
+  PLATFORMS,
+  formatMessagePreview,
 } from '@bulkup/shared';
 import { api } from '../services/api';
 import { connectSocket, disconnectSocket } from '../services/socket';
@@ -35,6 +37,8 @@ interface PingsContextType {
   pings: Ping[];
   myPings: Ping[];
   pairRequests: PairRequest[];
+  activeOwnPlatforms: Platform[];
+  getPlatformRestrictionReason: (targetPlatform: Platform, action: 'send' | 'accept') => string | null;
   unseenCount: number;
   selectedPlatform: Platform | null;
   radiusMeters: number;
@@ -58,6 +62,8 @@ interface PingsContextType {
   cancelPing: (pingId: string) => Promise<boolean>;
   requestPair: (ping: Ping, message?: string) => Promise<boolean>;
   respondPair: (requestId: string, status: PairRequestStatus) => Promise<boolean>;
+  deletePairChat: (pairRequestId: string) => Promise<string | null>;
+  leavePairCart: (pairRequestId: string) => Promise<string | null>;
   triggerAutoMatch: () => Promise<AutoMatchResult>;
   seedDemo: () => Promise<void>;
 }
@@ -65,7 +71,7 @@ interface PingsContextType {
 const PingsContext = createContext<PingsContextType>({} as PingsContextType);
 
 export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { latitude, longitude } = useLocation();
+  const { latitude, longitude, addressName } = useLocation();
   const { user, token, isAuthenticated } = useAuth();
 
   const [pings, setPings] = useState<Ping[]>([]);
@@ -102,9 +108,45 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     await api.markChatRead(pairRequestId);
   }, []);
 
+  const showNotice = useCallback((title: string, msg: string) => {
+    if (RNPlatform.OS === 'web' && typeof window !== 'undefined') {
+      window.alert(`${title}\n\n${msg}`);
+    } else {
+      Alert.alert(title, msg);
+    }
+  }, []);
+
+  const activeOwnPlatforms = useMemo<Platform[]>(() => {
+    const now = Date.now();
+    return Array.from(
+      new Set(
+        myPings
+          .filter((p) => p.status === 'active' && new Date(p.expiresAt).getTime() > now)
+          .map((p) => p.platform)
+      )
+    );
+  }, [myPings]);
+
+  const getPlatformRestrictionReason = useCallback(
+    (targetPlatform: Platform, action: 'send' | 'accept'): string | null => {
+      if (activeOwnPlatforms.length === 0 || activeOwnPlatforms.includes(targetPlatform)) {
+        return null;
+      }
+      const activeNames = activeOwnPlatforms.map((p) => PLATFORMS[p]?.name || p).join(' / ');
+      const targetName = PLATFORMS[targetPlatform]?.name || targetPlatform;
+      const actionPhrase =
+        action === 'accept'
+          ? `accept requests for ${activeNames} orders`
+          : `send requests to ${activeNames} orders`;
+      return `You have an active ${activeNames} ping, so you can only ${actionPhrase} (not ${targetName}). Cancel your active ping to switch apps.`;
+    },
+    [activeOwnPlatforms]
+  );
+
   const markRequestsSeen = useCallback(async () => {
     setPairRequests((prev) => prev.map((r) => ({ ...r, isRequestSeen: true })));
     await api.markRequestsSeen();
+    await fetchMyDataRef.current();
   }, []);
 
   const unseenCount = useMemo(
@@ -355,6 +397,7 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   isRequestSeen: true,
                   lastMessageAt: msg.createdAt,
                   lastMessageSenderId: msg.senderId,
+                  lastMessageText: formatMessagePreview(msg),
                 }
               : r
           )
@@ -370,10 +413,16 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 unseenMessageCount: (r.unseenMessageCount || 0) + 1,
                 lastMessageAt: msg.createdAt,
                 lastMessageSenderId: msg.senderId,
+                lastMessageText: formatMessagePreview(msg),
               }
             : r
         )
       );
+    };
+
+    const handlePairDeleted = ({ pairId }: { pairId?: string }) => {
+      if (!pairId) return;
+      setPairRequests((prev) => prev.filter((r) => r.id !== pairId));
     };
 
     const handleAutoMatchFound = (res: AutoMatchResult) => {
@@ -388,6 +437,7 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     socket.on('myPings:changed', handleMyPingsChanged);
     socket.on('pair:created', handlePairCreated);
     socket.on('pair:updated', handlePairUpdated);
+    socket.on('pair:deleted', handlePairDeleted);
     socket.on('chat:message', handleChatMessage);
     socket.on('autoMatch:found', handleAutoMatchFound);
 
@@ -401,6 +451,7 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       socket.off('myPings:changed', handleMyPingsChanged);
       socket.off('pair:created', handlePairCreated);
       socket.off('pair:updated', handlePairUpdated);
+      socket.off('pair:deleted', handlePairDeleted);
       socket.off('chat:message', handleChatMessage);
       socket.off('autoMatch:found', handleAutoMatchFound);
     };
@@ -438,6 +489,7 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...dto,
         latitude,
         longitude,
+        addressName: addressName?.trim() || undefined,
         searchRadiusMeters: radiusMeters,
         matchMode: chosenMode,
       });
@@ -462,6 +514,11 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const handleRequestPair = async (ping: Ping, message?: string): Promise<boolean> => {
+    const restriction = getPlatformRestrictionReason(ping.platform, 'send');
+    if (restriction) {
+      showNotice('Same App Orders Only', restriction);
+      return false;
+    }
     try {
       const created = await api.sendPairRequest({
         pingId: ping.id,
@@ -478,19 +535,65 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const handleRespondPair = async (requestId: string, status: PairRequestStatus): Promise<boolean> => {
-    const ok = await api.respondToPairRequest(requestId, status);
-    if (ok) {
+  const handleDeletePairChat = useCallback(async (pairRequestId: string): Promise<string | null> => {
+    const err = await api.deletePairChat(pairRequestId);
+    if (!err) {
+      setPairRequests((prev) => prev.filter((r) => r.id !== pairRequestId));
+    }
+    return err;
+  }, []);
+
+  const handleLeavePairCart = useCallback(async (pairRequestId: string): Promise<string | null> => {
+    const err = await api.leavePool(pairRequestId);
+    if (!err) {
+      const nowIso = new Date().toISOString();
       setPairRequests((prev) =>
         prev.map((r) =>
-          r.id === requestId
-            ? { ...r, status, isRequestSeen: true, updatedAt: new Date().toISOString() }
+          r.id === pairRequestId
+            ? {
+                ...r,
+                status: 'declined',
+                cancelledAt: nowIso,
+                cartLocked: true,
+                isRequestSeen: true,
+                updatedAt: nowIso,
+              }
             : r
         )
       );
-      await fetchMyData();
+      await fetchMyDataRef.current();
     }
-    return ok;
+    return err;
+  }, []);
+
+  const handleRespondPair = async (requestId: string, status: PairRequestStatus): Promise<boolean> => {
+    if (status === 'accepted') {
+      const targetReq = pairRequests.find((r) => r.id === requestId);
+      if (targetReq) {
+        const restriction = getPlatformRestrictionReason(targetReq.platform, 'accept');
+        if (restriction) {
+          showNotice('Same App Orders Only', restriction);
+          return false;
+        }
+      }
+    }
+    try {
+      const ok = await api.respondToPairRequest(requestId, status);
+      if (ok) {
+        setPairRequests((prev) =>
+          prev.map((r) =>
+            r.id === requestId
+              ? { ...r, status, isRequestSeen: true, updatedAt: new Date().toISOString() }
+              : r
+          )
+        );
+        await fetchMyData();
+      }
+      return ok;
+    } catch (err: any) {
+      showNotice('Cannot Update Request', err?.message || 'Could not update pair request.');
+      return false;
+    }
   };
 
   const handleSeedDemo = async () => {
@@ -501,6 +604,13 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const handleAutoMatch = async (): Promise<AutoMatchResult> => {
+    if (selectedPlatform) {
+      const restriction = getPlatformRestrictionReason(selectedPlatform, 'send');
+      if (restriction) {
+        showNotice('Same App Orders Only', restriction);
+        return { matched: false, message: restriction };
+      }
+    }
     setIsLoading(true);
     try {
       const res = await api.autoMatch({
@@ -525,6 +635,8 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         pings,
         myPings,
         pairRequests,
+        activeOwnPlatforms,
+        getPlatformRestrictionReason,
         unseenCount,
         selectedPlatform,
         radiusMeters,
@@ -548,6 +660,8 @@ export const PingsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         cancelPing: handleCancelPing,
         requestPair: handleRequestPair,
         respondPair: handleRespondPair,
+        deletePairChat: handleDeletePairChat,
+        leavePairCart: handleLeavePairCart,
         triggerAutoMatch: handleAutoMatch,
         seedDemo: handleSeedDemo,
       }}

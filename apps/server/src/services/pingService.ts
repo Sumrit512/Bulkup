@@ -18,6 +18,8 @@ import crypto from 'crypto';
 // In-memory store fallback for zero-configuration instant development
 let inMemoryPings: Ping[] = [];
 
+PairService.setGetActivePlatforms((userId) => PingService.getActiveUserPlatforms(userId));
+
 PairService.setOnPingPaired((pingId) => {
   const memPing = inMemoryPings.find((p) => p.id === pingId);
   if (memPing && memPing.status === 'active') {
@@ -259,12 +261,27 @@ export class PingService {
       platform,
     } = params;
 
+    const nowMs = Date.now();
+    const ownPings = await PingService.getByUserId(userId);
+    const activeOwnList = ownPings.filter(
+      (p) => p.status === 'active' && new Date(p.expiresAt).getTime() > nowMs
+    );
+    const activePlatforms = Array.from(new Set(activeOwnList.map((p) => p.platform)));
+
+    if (platform && activePlatforms.length > 0 && !activePlatforms.includes(platform)) {
+      return {
+        matched: false,
+        message: PairService.formatMismatchMessage(activePlatforms, platform, 'send'),
+      };
+    }
+
+    const effectivePlatform = platform || (activePlatforms.length === 1 ? activePlatforms[0] : undefined);
+
     // Look up requester's own active cart amount if not explicitly supplied
     let requesterCartAmount = params.currentCartAmount;
     if (requesterCartAmount === undefined) {
-      const ownPings = await PingService.getByUserId(userId);
-      const activeOwn = ownPings.find(
-        (p) => p.status === 'active' && (!platform || p.platform === platform)
+      const activeOwn = activeOwnList.find(
+        (p) => !effectivePlatform || p.platform === effectivePlatform
       );
       requesterCartAmount = activeOwn?.currentCartAmount || 0;
     }
@@ -274,13 +291,18 @@ export class PingService {
       latitude,
       longitude,
       radiusMeters,
-      platform,
+      platform: effectivePlatform,
       excludeUserId: userId,
     });
 
     // 2. Prioritize auto-matchable or demo carts, keeping closest first within tier
     const candidates = nearby
-      .filter((p) => p.userId !== userId && p.status === 'active')
+      .filter(
+        (p) =>
+          p.userId !== userId &&
+          p.status === 'active' &&
+          (activePlatforms.length === 0 || activePlatforms.includes(p.platform))
+      )
       .sort((a, b) => {
         const aReady = a.matchMode === 'auto' || a.isDemo ? 0 : 1;
         const bReady = b.matchMode === 'auto' || b.isDemo ? 0 : 1;
@@ -457,6 +479,18 @@ export class PingService {
       return true;
     }
     return false;
+  }
+
+  static async getActiveUserPlatforms(userId: string): Promise<Platform[]> {
+    const nowMs = Date.now();
+    const own = await PingService.getByUserId(userId);
+    return Array.from(
+      new Set(
+        own
+          .filter((p) => p.status === 'active' && new Date(p.expiresAt).getTime() > nowMs)
+          .map((p) => p.platform)
+      )
+    );
   }
 
   /**

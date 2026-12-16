@@ -21,22 +21,29 @@ interface Props {
   partnerName: string;
   platform: PlatformId;
   pairStatus: string;
-  muted: boolean;
+  muted?: boolean;
   blocked: boolean;
-  onToggleMute: (muted: boolean) => void;
+  blockLoading?: boolean;
+  onToggleMute?: (muted: boolean) => void;
   onToggleBlock: () => void;
   onReport: (reason: ReportReason, note: string) => Promise<boolean>;
+  showPoolInfo?: boolean;
+  leaveLabel?: string;
   /** Shown after the order is placed. */
   onMarkDelivered?: () => void;
-  /** Absent once the pool is cancelled or delivered. Resolves to an error message, or null. */
+  /** Absent once the pool is cancelled, ordered, or delivered. Resolves to an error message, or null. */
   onLeave?: () => Promise<string | null>;
+  /** Present once the order is completed. Resolves to an error message, or null. */
+  onDeleteChat?: () => Promise<string | null>;
 }
 
-export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, platform, pairStatus, muted, blocked, onToggleMute, onToggleBlock, onReport, onMarkDelivered, onLeave }) => {
+export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, platform, pairStatus, muted = false, blocked, blockLoading = false, onToggleMute, onToggleBlock, onReport, showPoolInfo = true, leaveLabel = 'Leave pool', onMarkDelivered, onLeave, onDeleteChat }) => {
   const { colors } = useTheme();
-  const [step, setStep] = useState<'menu' | 'info' | 'report' | 'leave'>('menu');
+  const [step, setStep] = useState<'menu' | 'info' | 'report' | 'leave' | 'delete'>('menu');
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
@@ -46,20 +53,22 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
     if (visible) {
       setStep('menu');
       setLeaveError(null);
+      setDeleteError(null);
+      setLeaving(false); setDeleting(false);
       setReason(null);
       setNote('');
     }
   }, [visible]);
 
-  const Row: React.FC<{ icon: IconName; label: string; onPress?: () => void; danger?: boolean; right?: React.ReactNode }> = ({ icon, label, onPress, danger, right }) => (
-    <TouchableOpacity style={styles.row} onPress={onPress} disabled={!onPress} accessibilityRole="button">
+  const Row: React.FC<{ icon: IconName; label: string; onPress?: () => void; danger?: boolean; disabled?: boolean; right?: React.ReactNode }> = ({ icon, label, onPress, danger, disabled, right }) => (
+    <TouchableOpacity style={[styles.row, disabled && { opacity: 0.55 }]} onPress={onPress} disabled={disabled || !onPress} accessibilityRole="button">
       <Ionicons name={icon} size={22} color={danger ? colors.status.declined : colors.accentText} />
       <Text style={[styles.rowText, { color: danger ? colors.status.declined : colors.textPrimary }]}>{label}</Text>
       {right}
     </TouchableOpacity>
   );
 
-  const title = step === 'menu' ? partnerName : step === 'info' ? 'Pool info' : step === 'leave' ? 'Leave pool?' : `Report ${partnerName}`;
+  const title = step === 'menu' ? partnerName : step === 'info' ? 'Pool info' : step === 'leave' ? `${leaveLabel}?` : step === 'delete' ? 'Delete chat?' : `Report ${partnerName}`;
 
   const reportButton = (
     <PrimaryButton
@@ -85,14 +94,17 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
           if (!onLeave) return;
           setLeaving(true);
           const err = await onLeave();
-          setLeaving(false);
-          if (err) setLeaveError(err);
-          else onClose();
+          if (err) {
+            setLeaving(false);
+            setLeaveError(err);
+          } else {
+            onClose();
+          }
         }}
         style={[styles.leaveBtn, { backgroundColor: colors.status.declined }]}
         accessibilityRole="button"
       >
-        <Text style={[styles.leaveText, { color: colors.buttonText }]}>{leaving ? 'Leaving...' : 'Leave pool'}</Text>
+        <Text style={[styles.leaveText, { color: colors.buttonText }]}>{leaving ? 'Leaving...' : leaveLabel}</Text>
       </TouchableOpacity>
       <TouchableOpacity onPress={() => setStep('menu')} style={styles.keepBtn} accessibilityRole="button">
         <Text style={[styles.leaveText, { color: colors.textSecondary }]}>Stay in the pool</Text>
@@ -100,36 +112,67 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
     </View>
   );
 
+  const deleteButtons = (
+    <View>
+      {deleteError ? <Text style={[styles.infoSub, { color: colors.status.declined, marginBottom: SP.sm }]}>{deleteError}</Text> : null}
+      <TouchableOpacity
+        disabled={deleting}
+        onPress={async () => {
+          if (!onDeleteChat) return;
+          setDeleting(true);
+          const err = await onDeleteChat();
+          if (err) {
+            setDeleting(false);
+            setDeleteError(err);
+          } else {
+            onClose();
+          }
+        }}
+        style={[styles.leaveBtn, { backgroundColor: colors.status.declined }]}
+        accessibilityRole="button"
+      >
+        <Text style={[styles.leaveText, { color: colors.buttonText }]}>{deleting ? 'Deleting...' : 'Delete chat'}</Text>
+      </TouchableOpacity>
+      <TouchableOpacity onPress={() => setStep('menu')} style={styles.keepBtn} accessibilityRole="button">
+        <Text style={[styles.leaveText, { color: colors.textSecondary }]}>Keep chat</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
-    <ChatSheet visible={visible} title={title} footer={step === 'report' ? reportButton : step === 'leave' ? leaveButtons : undefined} onClose={onClose} onBack={step === 'menu' ? undefined : () => setStep('menu')}>
+    <ChatSheet visible={visible} title={title} footer={step === 'report' ? reportButton : step === 'leave' ? leaveButtons : step === 'delete' ? deleteButtons : undefined} onClose={onClose} onBack={step === 'menu' ? undefined : () => setStep('menu')}>
       {step === 'menu' && (
         <View>
-          <Row icon="information-circle-outline" label="Pool info" onPress={() => setStep('info')} />
+          {showPoolInfo && <Row icon="information-circle-outline" label="Pool info" onPress={() => setStep('info')} />}
           {onMarkDelivered && <Row icon="checkmark-done-outline" label="Mark delivered" onPress={() => { onClose(); onMarkDelivered(); }} />}
-          <Row
-            icon={muted ? 'notifications-off-outline' : 'notifications-outline'}
-            label="Mute notifications"
-            onPress={() => onToggleMute(!muted)}
-            right={
-              <Switch
-                value={muted}
-                onValueChange={onToggleMute}
-                trackColor={{ false: colors.surfaceBorder, true: colors.primaryAccent }}
-                thumbColor={colors.surface}
-              />
-            }
-          />
+          {onToggleMute && (
+            <Row
+              icon={muted ? 'notifications-off-outline' : 'notifications-outline'}
+              label="Mute notifications"
+              onPress={() => onToggleMute(!muted)}
+              right={
+                <Switch
+                  value={muted}
+                  onValueChange={onToggleMute}
+                  trackColor={{ false: colors.surfaceBorder, true: colors.primaryAccent }}
+                  thumbColor={colors.surface}
+                />
+              }
+            />
+          )}
           <Row
             icon={blocked ? 'checkmark-circle-outline' : 'ban-outline'}
-            label={blocked ? `Unblock ${partnerName}` : `Block ${partnerName}`}
-            danger={!blocked}
+            label={blockLoading ? 'Checking block status...' : blocked ? `Unblock ${partnerName}` : `Block ${partnerName}`}
+            danger={!blocked && !blockLoading}
+            disabled={blockLoading}
             onPress={() => {
               onClose();
               onToggleBlock();
             }}
           />
           <Row icon="flag-outline" label={`Report ${partnerName}`} danger onPress={() => setStep('report')} />
-          {onLeave && <Row icon="exit-outline" label="Leave pool" danger onPress={() => setStep('leave')} />}
+          {onLeave && <Row icon="exit-outline" label={leaveLabel} danger onPress={() => setStep('leave')} />}
+          {onDeleteChat && <Row icon="trash-outline" label="Delete chat" danger onPress={() => setStep('delete')} />}
         </View>
       )}
 
@@ -144,6 +187,12 @@ export const ChatMoreSheet: React.FC<Props> = ({ visible, onClose, partnerName, 
       {step === 'leave' && (
         <Text style={[styles.infoSub, { color: colors.textSecondary, paddingBottom: SP.md }]}>
           This cancels the pool for you and {partnerName}. The cart is locked and nobody can send more messages. {partnerName} is told that you left.
+        </Text>
+      )}
+
+      {step === 'delete' && (
+        <Text style={[styles.infoSub, { color: colors.textSecondary, paddingBottom: SP.md }]}>
+          This removes the chat from your list. Your order savings and ratings are kept.
         </Text>
       )}
 

@@ -1,10 +1,11 @@
-import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Animated, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { PLATFORMS, Platform as PlatformId, PoolStage } from '@bulkup/shared';
 import { useTheme } from '../../context/ThemeContext';
 import { R, SP, cardStyle } from '../../theme/spacing';
 import { formatINR } from './utils';
+import { SpringPressable, USE_NATIVE_DRIVER, useSpringEntrance } from './motion';
 
 const STAGES: Array<{ id: PoolStage; label: string }> = [
   { id: 'paired', label: 'Paired' },
@@ -27,6 +28,36 @@ interface Props {
   compact?: boolean;
 }
 
+const StageSegment: React.FC<{ active: boolean; height: number; activeColor: string; idleColor: string }> = ({
+  active,
+  height,
+  activeColor,
+  idleColor,
+}) => {
+  const scaleY = useRef(new Animated.Value(1)).current;
+  const prevActive = useRef(active);
+  useEffect(() => {
+    if (active && !prevActive.current) {
+      scaleY.setValue(1.65);
+      Animated.spring(scaleY, {
+        toValue: 1,
+        friction: 5,
+        tension: 120,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }).start();
+    }
+    prevActive.current = active;
+  }, [active, scaleY]);
+  return (
+    <Animated.View
+      style={[
+        styles.segment,
+        { height, backgroundColor: active ? activeColor : idleColor, transform: [{ scaleY }] },
+      ]}
+    />
+  );
+};
+
 export const StageLine: React.FC<{ stage: PoolStage; height?: number; labels?: boolean }> = ({
   stage,
   height = 4,
@@ -38,9 +69,12 @@ export const StageLine: React.FC<{ stage: PoolStage; height?: number; labels?: b
     <View>
       <View style={styles.segments}>
         {STAGES.map((s, i) => (
-          <View
+          <StageSegment
             key={s.id}
-            style={[styles.segment, { height, backgroundColor: i <= idx ? colors.primaryAccent : colors.surfaceBorder }]}
+            active={i <= idx}
+            height={height}
+            activeColor={colors.primaryAccent}
+            idleColor={colors.surfaceBorder}
           />
         ))}
       </View>
@@ -66,6 +100,26 @@ export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, item
   const meta = PLATFORMS[platform];
   const brand = colors[platform];
   const free = cartTotal >= meta.defaultFreeThreshold;
+  const freeScale = useRef(new Animated.Value(free ? 1 : 0.7)).current;
+  const { opacity, translateY } = useSpringEntrance(!compact, {
+    offsetY: -8,
+    initialScale: 0.97,
+    friction: 7.5,
+    tension: 100,
+    duration: 170,
+  });
+
+  useEffect(() => {
+    if (free) {
+      freeScale.setValue(0.75);
+      Animated.spring(freeScale, {
+        toValue: 1,
+        friction: 5,
+        tension: 130,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }).start();
+    }
+  }, [free, freeScale]);
 
   if (compact) {
     return (
@@ -76,31 +130,38 @@ export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, item
   }
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.85}
-      onPress={onPress}
-      disabled={!onPress}
-      accessibilityRole="button"
-      accessibilityLabel="Open shared cart"
-      style={[styles.card, cardStyle(colors)]}
-    >
-      <View style={styles.top}>
-        <View style={[styles.avatar, { backgroundColor: brand.primary }]}>
-          <Text style={[styles.avatarText, { color: brand.textColor }]}>{meta.name[0]}</Text>
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.title, { color: colors.textPrimary }]}>{meta.name} pool</Text>
-          <Text numberOfLines={1} style={[styles.total, { color: colors.textSecondary }]}>Cart {formatINR(cartTotal)}{itemCount ? ` · ${itemCount} item${itemCount === 1 ? '' : 's'}` : ''}{locked ? ' · locked' : ''}{timeLeft ? ` · ${timeLeft}` : ''}</Text>
-        </View>
-        {free && (
-          <View style={[styles.pill, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>
-            <Text style={[styles.pillText, { color: colors.accentText }]}>Free delivery</Text>
+    <Animated.View style={{ opacity, transform: [{ translateY }] }}>
+      <SpringPressable
+        onPress={onPress}
+        disabled={!onPress}
+        pressScale={0.98}
+        accessibilityRole="button"
+        accessibilityLabel="Open shared cart"
+        contentStyle={[styles.card, cardStyle(colors)]}
+      >
+        <View style={styles.top}>
+          <View style={[styles.avatar, { backgroundColor: brand.primary }]}>
+            <Text style={[styles.avatarText, { color: brand.textColor }]}>{meta.name[0]}</Text>
           </View>
-        )}
-        {onPress && <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />}
-      </View>
-      <StageLine stage={stage} labels />
-    </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.title, { color: colors.textPrimary }]}>{meta.name} pool</Text>
+            <Text numberOfLines={1} style={[styles.total, { color: colors.textSecondary }]}>Cart {formatINR(cartTotal)}{itemCount ? ` · ${itemCount} item${itemCount === 1 ? '' : 's'}` : ''}{locked ? ' · locked' : ''}{timeLeft ? ` · ${timeLeft}` : ''}</Text>
+          </View>
+          {free && (
+            <Animated.View
+              style={[
+                styles.pill,
+                { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder, transform: [{ scale: freeScale }] },
+              ]}
+            >
+              <Text style={[styles.pillText, { color: colors.accentText }]}>Free delivery</Text>
+            </Animated.View>
+          )}
+          {onPress && <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />}
+        </View>
+        <StageLine stage={stage} labels />
+      </SpringPressable>
+    </Animated.View>
   );
 };
 
