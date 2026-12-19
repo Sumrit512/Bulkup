@@ -21,6 +21,9 @@ import {
   UpdateProfileDTO,
   UserProfile,
   VerifyOtpResponse,
+  OrderItem,
+  OrderMode,
+  OrderView,
 } from '@bulkup/shared';
 
 // Determine default host based on runtime platform & Expo host IP
@@ -641,4 +644,54 @@ export const api = {
       return [];
     }
   },
+};
+
+// ---------- guaranteed order flow (additive; nothing above uses this) ----------
+
+export interface OrderApiResult {
+  /** Latest order as this user may see it; null when none exists or the call failed. */
+  view: OrderView | null;
+  /** Error message to show, or null on success. */
+  error: string | null;
+  /** The server did nothing because it was already done. */
+  changed?: boolean;
+  /** Extra flags from the server, e.g. { paid: false } after "I've paid". */
+  extra?: Record<string, unknown>;
+}
+
+async function orderCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<OrderApiResult> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/orders/${path}`, {
+      method,
+      headers: authHeaders(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    });
+    const json = await parseJsonOrThrow<{ data?: OrderView; changed?: boolean } & Record<string, unknown>>(res);
+    const { data, changed, success, ...extra } = json;
+    return { view: data ?? null, error: null, changed, extra };
+  } catch (err: any) {
+    return { view: null, error: err?.message || 'Something went wrong' };
+  }
+}
+
+export const orderApi = {
+  get: (pairId: string) => orderCall('GET', pairId),
+  start: (pairId: string) => orderCall('POST', `${pairId}/start`),
+  proposeHost: (pairId: string, hostUserId: string) => orderCall('POST', `${pairId}/host/propose`, { hostUserId }),
+  acceptHost: (pairId: string) => orderCall('POST', `${pairId}/host/accept`),
+  chooseMode: (pairId: string, mode: OrderMode) => orderCall('POST', `${pairId}/mode`, { mode }),
+  sendItems: (pairId: string, items: OrderItem[]) => orderCall('POST', `${pairId}/items`, { items }),
+  sendQuote: (
+    pairId: string,
+    q: { unitPrices: number[]; deliveryFee: number; platformFee: number; hostItemsTotal?: number; guestShare?: number }
+  ) => orderCall('POST', `${pairId}/quote`, q),
+  acceptQuote: (pairId: string) => orderCall('POST', `${pairId}/quote/accept`),
+  rejectQuote: (pairId: string, reason: string) => orderCall('POST', `${pairId}/quote/reject`, { reason }),
+  pay: (pairId: string) => orderCall('POST', `${pairId}/pay`),
+  verifyPayment: (pairId: string) => orderCall('POST', `${pairId}/pay/verify`),
+  simulatePayment: (pairId: string) => orderCall('POST', `${pairId}/dev/simulate-payment`),
+  markPlaced: (pairId: string) => orderCall('POST', `${pairId}/placed`),
+  markReceived: (pairId: string) => orderCall('POST', `${pairId}/received`),
+  report: (pairId: string, reason: string) => orderCall('POST', `${pairId}/report`, { reason }),
+  cancel: (pairId: string, reason?: string) => orderCall('POST', `${pairId}/cancel`, { reason }),
 };

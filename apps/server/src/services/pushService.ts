@@ -45,6 +45,23 @@ export class PushService {
     return res.json();
   };
 
+  /** Plain notification (title + body) for events that are not chat messages, e.g. money credited. */
+  static async notifyText(toUserId: string, title: string, body: string, pairId: string) {
+    try {
+      const tokens = (await AuthService.getPushTokens(toUserId)).filter(isExpoPushToken);
+      if (!tokens.length) return;
+      const json: any = await this.sender(tokens.map((to) => ({ to, title, body, sound: 'default', data: { pairId } })));
+      const tickets: any[] = Array.isArray(json?.data) ? json.data : [];
+      for (let i = 0; i < tickets.length; i++) {
+        if (tickets[i]?.status === 'error' && tickets[i]?.details?.error === 'DeviceNotRegistered') {
+          await AuthService.removePushToken(toUserId, tokens[i]);
+        }
+      }
+    } catch (err: any) {
+      console.warn('[Push] send failed:', err?.message || 'unknown error');
+    }
+  }
+
   static async notifyMessage(toUserId: string, senderName: string, message: ChatMessage, pairId: string) {
     try {
       const tokens = (await AuthService.getPushTokens(toUserId)).filter(isExpoPushToken);

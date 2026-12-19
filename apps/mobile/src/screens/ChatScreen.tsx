@@ -32,6 +32,8 @@ import { ChatActionsProvider } from '../components/chat/ChatActionsContext';
 import { DoneSheet } from '../components/chat/DoneSheet';
 import { ProfileSheet } from '../components/chat/ProfileSheet';
 import { PoolNotice } from '../components/chat/PoolNotice';
+import { OrderProvider } from '../components/chat/order/OrderProvider';
+import { OrderBar } from '../components/chat/order/OrderBar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MessageActionMenu } from '../components/chat/MessageActionMenu';
 import { Toast } from '../components/chat/Toast';
@@ -283,6 +285,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
 
   return (
     <ChatActionsProvider value={chatActions}>
+    <OrderProvider
+      pairId={pairRequest.id}
+      myId={myId}
+      partnerId={partnerId}
+      partnerName={partnerName}
+      messages={chat.messages}
+      defaultHostId={pairRequest.targetUserId}
+      poolClosed={poolClosed}
+    >
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
       <ChatHeader
@@ -308,6 +319,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         <PoolProgress
           platform={pairRequest.platform}
           stage={stage}
+          pair={pairRequest}
           cartTotal={cartTotal}
           itemCount={chat.summary?.itemCount}
           locked={chat.cart?.locked}
@@ -315,6 +327,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           onPress={() => setCartOpen(true)}
           compact={keyboardOpen || emojiOpen}
         />
+        <OrderBar hideEntry={isCompleted} />
 
         <View style={styles.flex}>
           {chat.loading ? (
@@ -445,6 +458,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
         onDelete={confirmDelete}
       />
     </SafeAreaView>
+    </OrderProvider>
     </ChatActionsProvider>
   );
 };

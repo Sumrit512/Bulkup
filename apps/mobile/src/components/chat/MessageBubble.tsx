@@ -10,6 +10,8 @@ import { UpiCard } from './cards/UpiCard';
 import { StatusCard } from './cards/StatusCard';
 import { SplitCard } from './cards/SplitCard';
 import { ImageCard } from './cards/ImageCard';
+import { OrderMessageCard } from './order/OrderMessageCard';
+import { isOrderMessageType } from '@bulkup/shared';
 import { formatTime, previewText } from './utils';
 import { USE_NATIVE_DRIVER, useSpringEntrance } from './motion';
 
@@ -38,7 +40,7 @@ export const MessageBubble: React.FC<Props> = React.memo(
   ({ message, mine, myId, firstInGroup, lastInGroup, partnerName, replyTarget, animateIn, onReply, onLongPress, onRetry, onJumpTo }) => {
     const { colors } = useTheme();
     const deleted = Boolean(message.deletedAt);
-    const isCard = !deleted && CARD_TYPES.includes(message.type || 'text') && !!message.payload;
+    const isCard = !deleted && (CARD_TYPES.includes(message.type || 'text') || isOrderMessageType(message.type)) && !!message.payload;
 
     // Spring entrance + soft tactile press squish
     const { opacity: enterOpacity, translateY: enterY, scale: enterScale } = useSpringEntrance(
@@ -90,6 +92,7 @@ export const MessageBubble: React.FC<Props> = React.memo(
     const renderBody = () => {
       if (isCard) {
         const common = { message, mine };
+        if (isOrderMessageType(message.type)) return <OrderMessageCard {...common} />;
         switch (message.type) {
           case 'items':
             return <ItemsCard {...common} />;

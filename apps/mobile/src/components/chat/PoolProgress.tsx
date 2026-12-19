@@ -1,11 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { PLATFORMS, Platform as PlatformId, PoolStage } from '@bulkup/shared';
+import { PLATFORMS, PairRequest, Platform as PlatformId, PoolStage, getPoolStage } from '@bulkup/shared';
 import { useTheme } from '../../context/ThemeContext';
 import { R, SP, cardStyle } from '../../theme/spacing';
 import { formatINR } from './utils';
 import { SpringPressable, USE_NATIVE_DRIVER, useSpringEntrance } from './motion';
+import { useOrderCtx } from './order/OrderContext';
 
 const STAGES: Array<{ id: PoolStage; label: string }> = [
   { id: 'paired', label: 'Paired' },
@@ -16,7 +17,11 @@ const STAGES: Array<{ id: PoolStage; label: string }> = [
 
 interface Props {
   platform: PlatformId;
+  /** What the bar showed before orders: the fallback when there is no order (or the chat is Without app). */
   stage: PoolStage;
+  /** With `pair`, the shown stage comes from getPoolStage (pair + live order + delivery). */
+  pair?: Pick<PairRequest, 'status' | 'deliveredAt' | 'cartLocked'>;
+  delivery?: { stage?: string | null } | null;
   cartTotal: number;
   itemCount?: number;
   locked?: boolean;
@@ -95,8 +100,10 @@ export const StageLine: React.FC<{ stage: PoolStage; height?: number; labels?: b
   );
 };
 
-export const PoolProgress: React.FC<Props> = ({ platform, stage, cartTotal, itemCount, locked, timeLeft, onPress, compact }) => {
+export const PoolProgress: React.FC<Props> = ({ platform, stage: legacyStage, pair, delivery, cartTotal, itemCount, locked, timeLeft, onPress, compact }) => {
   const { colors } = useTheme();
+  const { order } = useOrderCtx(); // live: updates whenever the order changes
+  const stage = pair ? getPoolStage(pair, order, delivery, legacyStage) : legacyStage;
   const meta = PLATFORMS[platform];
   const brand = colors[platform];
   const free = cartTotal >= meta.defaultFreeThreshold;

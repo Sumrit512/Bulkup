@@ -90,6 +90,11 @@ export class SocketService {
     this.emitChatMessage(message, pair);
   }
 
+  /** Deliver a message to one user's own sockets (used when a card is posted on someone's behalf, so they see it too). */
+  static emitMessageToUser(userId: string, message: ChatMessage) {
+    this.io?.to(`user:${userId}`).emit(EV.messageNew, message);
+  }
+
   static emitStatus(toUserId: string, event: MessageStatusEvent) {
     this.io?.to(`user:${toUserId}`).emit(EV.messageStatus, event);
   }

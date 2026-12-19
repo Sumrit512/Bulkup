@@ -14,6 +14,7 @@ import {
   StatusPayload,
   UpiPayload,
   PLATFORMS,
+  isOrderMessageType,
   calculateCart,
   calculateSavings,
   calculateSplit,
@@ -81,6 +82,13 @@ function validate(
     const text = typeof input.text === 'string' ? input.text.trim() : '';
     if (!text || text.length > 200) return { ok: false, error: 'Invalid system text' };
     return { ok: true, type, text, payload: null };
+  }
+  // Order flow cards are server-only: OrderService passes system:true, clients can never send them.
+  if (allowSystem && isOrderMessageType(type)) {
+    const text = typeof input.text === 'string' ? input.text.trim().slice(0, 300) : '';
+    const payload = input.payload && typeof input.payload === 'object' ? (input.payload as MessagePayload) : null;
+    if (!text || !payload) return { ok: false, error: 'Invalid order message' };
+    return { ok: true, type, text, payload };
   }
   if (!CLIENT_TYPES.includes(type)) return { ok: false, error: 'Unsupported message type' };
 

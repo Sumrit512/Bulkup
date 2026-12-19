@@ -1,3 +1,4 @@
+import type { Order } from './order';
 // ==========================================
 // Shared Types & Constants for CartPool / BulkUp
 // ==========================================
@@ -151,7 +152,9 @@ export interface PairRequest {
 }
 
 export type MessageStatus = 'sent' | 'delivered' | 'read';
-export type MessageType = 'text' | 'items' | 'location' | 'upi' | 'status' | 'system' | 'split' | 'image';
+export type MessageType = 'text' | 'items' | 'location' | 'upi' | 'status' | 'system' | 'split' | 'image'
+  // Order flow cards (additive, see order.ts). Older builds fall back to the plain text of the message.
+  | 'order_host' | 'order_mode' | 'order_items' | 'order_quote' | 'order_payment' | 'order_status';
 
 export interface ChatItem {
   name: string;
@@ -386,6 +389,60 @@ export function derivePoolStage(
     }
   }
   return order[idx];
+}
+
+/**
+ * The stage the progress bar shows. One place decides it:
+ *  - Paired: the two users are matched.
+ *  - Items: (guaranteed flow) the guest has sent items, the quote / payment is under way.
+ *  - Ordered: order ORDER_PLACED, or the delivery tracker reports ORDERED or later.
+ *  - Delivered: order HOST_RECEIVED / GUEST_RECEIVED / RELEASED, or the delivery tracker says DELIVERED.
+ * `legacyStage` is what the bar showed before (from the chat's status messages and cart): it is the fallback when there is
+ * no order or the chat is Without app, and the bar never moves backwards from it. A disputed order keeps the stage it
+ * was in; a cancelled or refunded order adds nothing.
+ * `delivery` is any object with a `stage` string (the delivery tracker), so this works before that module exists.
+ */
+export function getPoolStage(
+  pair: Pick<PairRequest, 'status' | 'deliveredAt' | 'cartLocked'>,
+  order?: Pick<Order, 'status' | 'items' | 'dispute'> | null,
+  delivery?: { stage?: string | null } | null,
+  legacyStage?: PoolStage
+): PoolStage {
+  const ranks: PoolStage[] = ['paired', 'items', 'ordered', 'delivered'];
+  let best: PoolStage =
+    legacyStage ?? (pair.deliveredAt || pair.status === 'completed' ? 'delivered' : pair.cartLocked ? 'ordered' : 'paired');
+  const bump = (s: PoolStage) => {
+    if (ranks.indexOf(s) > ranks.indexOf(best)) best = s;
+  };
+
+  if (order) {
+    const status = order.status === 'DISPUTED' ? order.dispute?.fromStatus : order.status;
+    switch (status) {
+      case 'ORDER_PLACED':
+        bump('ordered');
+        break;
+      case 'HOST_RECEIVED':
+      case 'GUEST_RECEIVED':
+      case 'RELEASED':
+        bump('delivered');
+        break;
+      case 'ITEMS_REQUESTED':
+        if (order.items.length > 0) bump('items');
+        break;
+      case 'QUOTED':
+      case 'ACCEPTED':
+      case 'PAID':
+        bump('items');
+        break;
+      default:
+        break; // HOST_PENDING, MODE_PENDING, WITHOUT_APP, CANCELLED, REFUNDED: nothing to add
+    }
+  }
+
+  const d = String(delivery?.stage ?? '').trim().toUpperCase();
+  if (d === 'DELIVERED') bump('delivered');
+  else if (d && d !== 'NONE' && d !== 'PENDING') bump('ordered'); // ORDERED or any later tracker stage
+  return best;
 }
 
 export interface CreatePingDTO {
@@ -630,3 +687,5 @@ export function formatMessagePreview(m: {
       return String(m.text || '').trim();
   }
 }
+
+export * from './order';
