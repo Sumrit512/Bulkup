@@ -30,7 +30,7 @@ export const QuoteBody: React.FC<{ quote: OrderQuote; guestName: string }> = ({ 
 };
 
 /** Answer buttons for the guest. Also reused inside the review sheet. */
-export const QuoteAnswer: React.FC<{ onDone?: () => void; onInputFocus?: () => void }> = ({ onDone, onInputFocus }) => {
+export const QuoteAnswer: React.FC<{ onDone?: () => void }> = ({ onDone }) => {
   const { actions, busy } = useOrderCtx();
   const [rejecting, setRejecting] = useState(false);
   const accept = async () => {
@@ -44,7 +44,6 @@ export const QuoteAnswer: React.FC<{ onDone?: () => void; onInputFocus?: () => v
         placeholder="Why? e.g. price too high, wrong item"
         submitLabel="Reject quote"
         danger
-        onInputFocus={onInputFocus}
         onCancel={() => setRejecting(false)}
         onSubmit={async (reason) => {
           const err = await actions.rejectQuote(reason);

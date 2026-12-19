@@ -28,6 +28,7 @@ const OrderSchema = new Schema(
     cancelReason: { type: String, default: null },
     chatRefs: { type: Schema.Types.Mixed, default: {} },
     log: { type: [Schema.Types.Mixed], default: [] },
+    prompts: { type: [Schema.Types.Mixed], default: [] },
     version: { type: Number, default: 0 },
   },
   {

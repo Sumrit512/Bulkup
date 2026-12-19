@@ -174,6 +174,8 @@ export interface Order {
   /** Latest chat message id of each card kind, so the server can update them live. */
   chatRefs: Partial<Record<'host' | 'mode' | 'items' | 'quote' | 'payment' | 'status', string>>;
   log: OrderEvent[];
+  /** Rating / app-rating popups already answered or skipped, per person. Missing on older orders. */
+  prompts?: OrderPromptState[];
   version: number;
   createdAt: string | Date;
   updatedAt: string | Date;
@@ -186,6 +188,48 @@ export interface OrderView {
   devSimulate: boolean;
   /** Host's own items subtotal taken from the shared cart, used to prefill the quote. */
   hostItemsTotalSuggestion: number;
+}
+
+// ---------- after-order prompts (rate your fellow customer, rate the app) ----------
+
+export interface OrderPromptState {
+  userId: string;
+  rating?: 'done' | 'skipped';
+  app?: 'done' | 'skipped';
+  /** When the app-rating prompt was answered or skipped (drives the 14 day rule). */
+  appAt?: string | Date;
+}
+
+export const ORDER_PROMPTS = {
+  /** Ask a person for an app rating at most once in this many days. */
+  appRatingCooldownDays: 14,
+  /** Prompts for an order stop appearing this many days after it was released. */
+  windowDays: 7,
+} as const;
+
+/** Quick tags offered when rating the other person. Keyed by the role of the person being rated. */
+export const ORDER_RATING_TAGS: Record<'host' | 'guest', string[]> = {
+  host: ['Fair prices', 'Quick ordering', 'Polite'],
+  guest: ['Paid on time', 'Clear list', 'Polite'],
+};
+
+export const APP_FEEDBACK_LIMITS = { maxComment: 300, maxVersion: 32 } as const;
+
+/** One finished order that still has a popup waiting for this user. */
+export interface PendingOrderPrompt {
+  orderId: string;
+  pairRequestId: string;
+  /** The viewer's role in that order. */
+  role: 'host' | 'guest';
+  partnerId: string;
+  partnerName: string;
+  partnerAvatar?: string;
+  amount: number;
+  releasedAt: string | Date;
+  /** Popup 1: rate the fellow customer. */
+  rating: boolean;
+  /** Popup 2: rate the app. */
+  app: boolean;
 }
 
 // ---------- chat card payloads (server writes them, app reads them) ----------

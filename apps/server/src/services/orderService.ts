@@ -234,6 +234,58 @@ export class OrderService {
     }
   }
 
+  // ---------- after-order prompts (state only; the rules live in orderPromptService) ----------
+
+  static async getOrder(pairId: string): Promise<Order | null> {
+    return loadOrder(pairId);
+  }
+
+  /** Every order this user is part of (newest first). */
+  static async listFor(userId: string): Promise<Order[]> {
+    let rows: Order[];
+    if (isMongoConnected()) {
+      rows = (await OrderModel.find({ participants: userId }).lean()).map(fromDoc);
+    } else {
+      rows = [...orderMemory.values()].filter((o) => o.participants.includes(userId)).map((o) => structuredClone(o));
+    }
+    const at = (o: Order) => new Date((o.payment?.releasedAt as any) || o.updatedAt || 0).getTime();
+    return rows.sort((a, b) => at(b) - at(a));
+  }
+
+  /**
+   * Remember that this user answered or skipped a popup, so closing the app does not ask again.
+   * First answer wins: a later call never changes done/skipped. Only a finished (RELEASED) order has popups.
+   */
+  static async setPrompt(
+    pairId: string,
+    user: { id: string; name: string },
+    patch: { rating?: 'done' | 'skipped'; app?: 'done' | 'skipped' }
+  ): Promise<ActResult> {
+    return this.act(pairId, user, { allowClosedPool: true }, async (c) => {
+      const o = c.o;
+      if (o.status !== 'RELEASED') return fail('This order is not complete yet', 409);
+      const list = (o.prompts = o.prompts || []);
+      let e = list.find((x) => x.userId === user.id);
+      if (!e) {
+        e = { userId: user.id };
+        list.push(e);
+      }
+      let changedAny = false;
+      if (patch.rating && !e.rating) {
+        e.rating = patch.rating;
+        changedAny = true;
+      }
+      if (patch.app && !e.app) {
+        e.app = patch.app;
+        e.appAt = c.now;
+        changedAny = true;
+      }
+      if (!changedAny) return same();
+      c.log('prompt', JSON.stringify(patch));
+      return done();
+    });
+  }
+
   // ---------- engine ----------
 
   private static async act(

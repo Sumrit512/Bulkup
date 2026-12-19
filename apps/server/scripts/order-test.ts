@@ -27,6 +27,8 @@ import {
 } from '@bulkup/shared';
 import { SocketService } from '../src/services/socketService';
 import { PushService } from '../src/services/pushService';
+import { OrderPromptService, feedbackMemory } from '../src/services/orderPromptService';
+import { RatingService } from '../src/services/ratingService';
 import { AuthService } from '../src/services/authService';
 import { PairService } from '../src/services/pairService';
 import { ChatService } from '../src/services/chatService';
@@ -502,6 +504,129 @@ const orderOf = (r: ActResult): Order => (r as any).order;
   await OrderService.start(p11.id, ua);
   await ChatService.leavePool(p11.id, ua);
   check('a cancelled pool blocks new order steps but still allows cancel', code(await OrderService.acceptHost(p11.id, ub)) === 409 && ok(await OrderService.cancel(p11.id, ub)));
+
+  // ---------- 10b. after-order popups: rate the fellow customer, rate the app ----------
+  {
+    const DAY = 86_400_000;
+    const D = await mk('+919100000004', 'Dev');  // host
+    const E = await mk('+919100000005', 'Esha'); // guest
+    const ud = { id: D.id, name: 'Dev' };
+    const ue = { id: E.id, name: 'Esha' };
+    const mkDE = async () => {
+      const pair = await PairService.requestPair({
+        pingId: new mongoose.Types.ObjectId().toString(), requesterId: E.id, requesterName: 'Esha', targetUserId: D.id, targetUserName: 'Dev', platform: 'blinkit',
+      });
+      await PairService.updateStatus(pair.id, D.id, 'accepted');
+      return pair;
+    };
+    const finish = async (pairId: string, upTo: 'placed' | 'released' = 'released') => {
+      await OrderService.proposeHost(pairId, ud, D.id); await OrderService.acceptHost(pairId, ue);
+      await OrderService.chooseMode(pairId, ud, 'WITH_APP'); await OrderService.chooseMode(pairId, ue, 'WITH_APP');
+      await OrderService.sendItems(pairId, ue, items); await OrderService.sendQuote(pairId, ud, quoteBody);
+      await OrderService.acceptQuote(pairId, ue); await OrderService.pay(pairId, ue); await OrderService.simulatePayment(pairId, ue);
+      await OrderService.markPlaced(pairId, ud);
+      if (upTo === 'placed') return;
+      await OrderService.markReceived(pairId, ud); await OrderService.markReceived(pairId, ue);
+    };
+    const pend = (u: { id: string }, now?: Date) => OrderPromptService.pending(u.id, now);
+
+    const q1 = await mkDE();
+    await finish(q1.id, 'placed');
+    check('prompts: nothing pending before RELEASED', (await pend(D)).length === 0 && (await pend(E)).length === 0);
+    check('prompts: cannot rate before the order is complete', (await OrderPromptService.submitRating(q1.id, ue, 5, '', [])).ok === false && (await OrderPromptService.submitApp(q1.id, ue, 5, '', '1.0.0')).ok === false);
+    await OrderService.markReceived(q1.id, ud); await OrderService.markReceived(q1.id, ue);
+
+    const pd = await pend(D); const pe = await pend(E);
+    check('prompts: after RELEASED both people have a pending prompt (rating + app)',
+      pd.length === 1 && pe.length === 1 && pd[0].rating && pd[0].app && pe[0].rating && pe[0].app && pd[0].pairRequestId === q1.id, { pd, pe });
+    check('prompts: each sees the OTHER person, with their own role and the amount',
+      pd[0].role === 'host' && pd[0].partnerName === 'Esha' && pd[0].partnerId === E.id && pe[0].role === 'guest' && pe[0].partnerName === 'Dev' && pe[0].amount === 173, { pd, pe });
+    check('prompts: an outsider has none', (await pend({ id: C.id })).length === 0);
+
+    check('rating: a tag for the wrong role is rejected', (await OrderPromptService.submitRating(q1.id, ue, 5, '', ['Paid on time'])).ok === false);
+    check('rating: more than 3 tags / non-array rejected', (await OrderPromptService.submitRating(q1.id, ue, 5, '', 'Polite' as any)).ok === false);
+    check('rating: stars out of range rejected', (await OrderPromptService.submitRating(q1.id, ue, 6, '', [])).ok === false && (await OrderPromptService.submitRating(q1.id, ue, 0, '', [])).ok === false);
+    check('rating: outsider cannot rate', (await OrderPromptService.submitRating(q1.id, { id: C.id, name: 'Chen' }, 5, '', [])).ok === false);
+    const r1 = await OrderPromptService.submitRating(q1.id, ue, 5, 'Great host', ['Fair prices', 'Polite']);
+    check('rating: guest rates the host with tags (existing RatingService)', r1.ok === true && (await RatingService.hasRated(q1.id, E.id)));
+    const again = await OrderPromptService.submitRating(q1.id, ue, 1, 'changed my mind', []);
+    const st = await RatingService.stats(D.id);
+    check('rating: saved once, a second submit does not add or change it', again.ok === true && (again as any).already === true && st.count === 1 && st.avg === 5, st);
+    check('rating: it shows on the host profile (average + comment)', (await RatingService.recent(D.id, 3)).some((x) => x.comment === 'Great host'));
+    check('rating: popup 1 is gone for the guest, popup 2 remains', (await pend(E))[0].rating === false && (await pend(E))[0].app === true);
+    const r2 = await OrderPromptService.submitRating(q1.id, ud, 4, '', ['Paid on time']);
+    check('rating: host rates the guest with the guest tags', r2.ok === true && (await RatingService.stats(E.id)).avg === 4);
+
+    // skip is remembered
+    check('skip: host skips the rating popup', (await OrderPromptService.skipRating(q1.id, ud)).ok === true);
+    check('skip: ... and it is remembered (not asked again after a restart)', (await pend(D))[0].rating === false);
+    check('skip: skipping twice is fine, and it did not erase an earlier answer', (await OrderPromptService.skipRating(q1.id, ud)).ok === true && (await RatingService.hasRated(q1.id, D.id)) === true);
+    check('skip: first answer wins (rated, then skipped, stays done)', (orderMemory.get(q1.id)!.prompts || []).find((x) => x.userId === D.id)?.rating === 'done');
+
+    // app feedback
+    check('app: bad stars / long comment rejected', (await OrderPromptService.submitApp(q1.id, ue, 9, '', '1.0.0')).ok === false && (await OrderPromptService.submitApp(q1.id, ue, 5, 'x'.repeat(301), '1.0.0')).ok === false);
+    const a1 = await OrderPromptService.submitApp(q1.id, ue, 4, 'Nice app', '1.0.0');
+    check('app: feedback saved (user, order, stars, comment, version, time)',
+      a1.ok === true && feedbackMemory.length === 1 && feedbackMemory[0].userId === E.id && feedbackMemory[0].orderId === orderMemory.get(q1.id)!.id && feedbackMemory[0].stars === 4 &&
+      feedbackMemory[0].comment === 'Nice app' && feedbackMemory[0].appVersion === '1.0.0' && feedbackMemory[0].createdAt instanceof Date, feedbackMemory);
+    check('app: never twice for the same order', (await OrderPromptService.submitApp(q1.id, ue, 5, '', '1.0.0')).ok === false && feedbackMemory.length === 1);
+    check('app: nothing left pending for the guest', (await pend(E)).length === 0);
+    check('app: the host "Maybe later" is remembered', (await OrderPromptService.skipApp(q1.id, ud)).ok === true && (await pend(D)).length === 0);
+
+    // 14 day rule
+    const q2 = await mkDE();
+    await finish(q2.id);
+    const e2 = await pend(E);
+    check('14 days: a new order within 14 days asks to rate the person but NOT the app', e2.length === 1 && e2[0].pairRequestId === q2.id && e2[0].rating === true && e2[0].app === false, e2);
+    check('14 days: submitting an app rating early is rejected', (await OrderPromptService.submitApp(q2.id, ue, 5, '', '1.0.0')).ok === false && feedbackMemory.length === 1);
+    check('14 days: the host skipped earlier today, so also no app prompt', (await pend(D))[0].app === false);
+    await OrderPromptService.skipRating(q2.id, ud);
+    check('skip: a plain skip is stored as skipped', (orderMemory.get(q2.id)!.prompts || []).find((x) => x.userId === D.id)?.rating === 'skipped');
+    // pretend the earlier answers were 15 days ago
+    for (const o of [orderMemory.get(q1.id)!]) for (const e of o.prompts || []) if (e.appAt) e.appAt = new Date(Date.now() - 15 * DAY);
+    const e3 = await pend(E);
+    check('14 days: after 14 days the app prompt is offered again', e3.length === 1 && e3[0].app === true, e3);
+    check('14 days: and can be answered (second feedback row, other order)', (await OrderPromptService.submitApp(q2.id, ue, 5, '', '1.0.1')).ok === true && feedbackMemory.length === 2);
+    check('14 days: the app popup is offered for only ONE order at a time', await (async () => {
+      const q3 = await mkDE(); await finish(q3.id);
+      const q4 = await mkDE(); await finish(q4.id);
+      const list = await pend(D);
+      return list.filter((x) => x.app).length <= 1;
+    })());
+
+    // older prompts expire; Without app and a DoneSheet rating
+    const old = await pend(E, new Date(Date.now() + 8 * DAY));
+    check('window: prompts stop appearing 7 days after the order', old.length === 0, old);
+    const q5 = await mkDE();
+    await finish(q5.id, 'placed');
+    await RatingService.submit(q5.id, E.id, 5, '', { allowUndelivered: true }); // as if rated through the existing DoneSheet
+    await OrderService.markReceived(q5.id, ud); await OrderService.markReceived(q5.id, ue);
+    const e5 = (await pend(E)).find((x) => x.pairRequestId === q5.id);
+    check('rated through DoneSheet already: popup 1 is skipped', !e5 || e5.rating === false, e5);
+    const wo = await mkDE();
+    await OrderService.proposeHost(wo.id, ud, D.id); await OrderService.acceptHost(wo.id, ue);
+    await OrderService.chooseMode(wo.id, ud, 'WITHOUT_APP'); await OrderService.chooseMode(wo.id, ue, 'WITHOUT_APP');
+    check('Without app: no popups', !(await pend(E)).some((x) => x.pairRequestId === wo.id) && (await OrderPromptService.submitRating(wo.id, ue, 5, '', [])).ok === false);
+
+    // HTTP
+    const app2 = express();
+    app2.use(express.json());
+    app2.use('/api/orders', orderRoutes);
+    const web2 = http.createServer(app2);
+    await new Promise<void>((r) => web2.listen(0, r));
+    const b2 = `http://localhost:${(web2.address() as any).port}/api/orders`;
+    const h = (t: string) => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${t}` });
+    const gp = await fetch(`${b2}/pending-prompts`, { headers: h(E.token) });
+    const gj: any = await gp.json();
+    check('HTTP: GET /pending-prompts returns the list (not read as a pair id)', gp.status === 200 && Array.isArray(gj.data) && gj.data.every((x: any) => x.partnerName === 'Dev'), gj);
+    check('HTTP: no token -> 401', (await fetch(`${b2}/pending-prompts`)).status === 401);
+    const target = gj.data.find((x: any) => x.rating) || { pairRequestId: q2.id };
+    const sk = await fetch(`${b2}/${target.pairRequestId}/prompts/rating/skip`, { method: 'POST', headers: h(E.token), body: '{}' });
+    check('HTTP: skip rating -> 200', sk.status === 200);
+    const bad = await fetch(`${b2}/${q2.id}/prompts/app`, { method: 'POST', headers: h(E.token), body: JSON.stringify({ stars: 9 }) });
+    check('HTTP: bad app rating -> 4xx', bad.status >= 400 && bad.status < 500);
+    web2.close();
+  }
 
   // ---------- 11. production safety ----------
   process.env.NODE_ENV = 'production';

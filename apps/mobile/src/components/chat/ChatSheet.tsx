@@ -11,14 +11,16 @@ interface Props {
   onClose: () => void;
   onBack?: () => void;
   footer?: React.ReactNode;
+  /** See SheetModal: the body handles the keyboard itself. */
+  keyboardManaged?: boolean;
   children: React.ReactNode;
 }
 
 /** Bottom sheet in the same style as ShareSheet: radius 28 on top, drag handle, drag down to close. */
-export const ChatSheet: React.FC<Props> = ({ visible, title, onClose, onBack, footer, children }) => {
+export const ChatSheet: React.FC<Props> = ({ visible, title, onClose, onBack, footer, keyboardManaged, children }) => {
   const { colors } = useTheme();
   return (
-    <SheetModal visible={visible} onClose={onClose} footer={footer}>
+    <SheetModal visible={visible} onClose={onClose} footer={footer} keyboardManaged={keyboardManaged}>
       <View style={styles.titleRow}>
         {onBack && (
           <TouchableOpacity onPress={onBack} style={styles.back} accessibilityLabel="Back">

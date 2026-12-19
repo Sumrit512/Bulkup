@@ -11,6 +11,7 @@ interface Row {
   ratedUserId: string;
   stars: number;
   comment: string;
+  tags?: string[];
   createdAt: Date;
 }
 const memoryRatings: Row[] = [];
@@ -24,10 +25,17 @@ export class RatingService {
   }
 
   /** One rating per member per pool, only of the other member, only after delivery. */
-  static async submit(pairId: string, raterId: string, stars: unknown, comment: unknown): Promise<RatingResult> {
+  static async submit(
+    pairId: string,
+    raterId: string,
+    stars: unknown,
+    comment: unknown,
+    opts: { allowUndelivered?: boolean; tags?: string[] } = {}
+  ): Promise<RatingResult> {
     const pair: any = await ChatService.assertMember(pairId, raterId);
     if (!pair) return { ok: false, error: 'Not authorized for this conversation', code: 403 };
-    if (!pair.deliveredAt) return { ok: false, error: 'You can rate after the order is delivered', code: 409 };
+    // opts.allowUndelivered: a guaranteed order that reached RELEASED is delivered even though the chat never posted a 'delivered' status.
+    if (!pair.deliveredAt && !opts.allowUndelivered) return { ok: false, error: 'You can rate after the order is delivered', code: 409 };
     if (!(typeof stars === 'number' && Number.isInteger(stars) && stars >= RATING_LIMITS.minStars && stars <= RATING_LIMITS.maxStars)) {
       return { ok: false, error: 'Stars must be 1 to 5', code: 400 };
     }
@@ -37,14 +45,14 @@ export class RatingService {
 
     if (isMongoConnected()) {
       try {
-        await RatingModel.create({ pairRequestId: pairId, raterId, ratedUserId, stars, comment: text });
+        await RatingModel.create({ pairRequestId: pairId, raterId, ratedUserId, stars, comment: text, tags: opts.tags || [] });
       } catch (err: any) {
         if (err?.code === 11000) return { ok: false, error: 'You already rated this pool', code: 409 };
         throw err;
       }
     } else {
       if (await this.hasRated(pairId, raterId)) return { ok: false, error: 'You already rated this pool', code: 409 };
-      memoryRatings.push({ pairRequestId: pairId, raterId, ratedUserId, stars, comment: text, createdAt: new Date() });
+      memoryRatings.push({ pairRequestId: pairId, raterId, ratedUserId, stars, comment: text, tags: opts.tags || [], createdAt: new Date() });
     }
     return { ok: true };
   }

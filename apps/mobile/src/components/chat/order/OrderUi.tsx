@@ -1,8 +1,9 @@
 import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../../../context/ThemeContext';
 import { MIN_TOUCH, R, SP } from '../../../theme/spacing';
 import { formatINR } from '../utils';
+import { FormInput } from './KeyboardSheetBody';
 
 /** Small shared pieces for the order cards and sheets. Colours come from the theme tokens only. */
 
@@ -86,10 +87,9 @@ export const ReasonBox: React.FC<{
   placeholder: string;
   submitLabel: string;
   danger?: boolean;
-  onInputFocus?: () => void;
   onSubmit: (reason: string) => Promise<string | null>;
   onCancel: () => void;
-}> = ({ placeholder, submitLabel, danger, onInputFocus, onSubmit, onCancel }) => {
+}> = ({ placeholder, submitLabel, danger, onSubmit, onCancel }) => {
   const { colors } = useTheme();
   const [text, setText] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -103,14 +103,13 @@ export const ReasonBox: React.FC<{
   };
   return (
     <View style={{ gap: SP.sm }}>
-      <TextInput
+      <FormInput
         value={text}
         onChangeText={setText}
         placeholder={placeholder}
         placeholderTextColor={colors.textMuted}
         maxLength={200}
         multiline
-        onFocus={onInputFocus}
         style={[styles.reason, { color: colors.textPrimary, borderColor: colors.surfaceBorder, backgroundColor: colors.background }]}
       />
       <InlineError text={error} />

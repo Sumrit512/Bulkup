@@ -24,6 +24,7 @@ import {
   OrderItem,
   OrderMode,
   OrderView,
+  PendingOrderPrompt,
 } from '@bulkup/shared';
 
 // Determine default host based on runtime platform & Expo host IP
@@ -694,4 +695,36 @@ export const orderApi = {
   markReceived: (pairId: string) => orderCall('POST', `${pairId}/received`),
   report: (pairId: string, reason: string) => orderCall('POST', `${pairId}/report`, { reason }),
   cancel: (pairId: string, reason?: string) => orderCall('POST', `${pairId}/cancel`, { reason }),
+};
+
+// ---------- rating popups after a completed order (additive) ----------
+
+async function promptPost(pairId: string, path: string, body: Record<string, unknown> = {}): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/orders/${pairId}/prompts/${path}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+    });
+    await parseJsonOrThrow<{ success?: boolean }>(res);
+    return null;
+  } catch (err: any) {
+    return err?.message || 'Something went wrong';
+  }
+}
+
+export const orderPromptApi = {
+  pending: async (): Promise<PendingOrderPrompt[]> => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/orders/pending-prompts`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data?: PendingOrderPrompt[] }>(res);
+      return json.data || [];
+    } catch {
+      return [];
+    }
+  },
+  rate: (pairId: string, stars: number, comment: string, tags: string[]) => promptPost(pairId, 'rating', { stars, comment, tags }),
+  skipRating: (pairId: string) => promptPost(pairId, 'rating/skip'),
+  rateApp: (pairId: string, stars: number, comment: string, appVersion: string) => promptPost(pairId, 'app', { stars, comment, appVersion }),
+  skipApp: (pairId: string) => promptPost(pairId, 'app/skip'),
 };

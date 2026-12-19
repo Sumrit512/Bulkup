@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ORDER_LIMITS, OrderItem } from '@bulkup/shared';
 import { useTheme } from '../../../context/ThemeContext';
@@ -7,7 +7,7 @@ import { MIN_TOUCH, R, SP } from '../../../theme/spacing';
 import { ChatSheet } from '../ChatSheet';
 import { useOrderCtx } from './OrderContext';
 import { InlineError, OrderButton } from './OrderUi';
-import { FORM_SCROLL, useFieldFlow } from './useFieldFlow';
+import { FormInput, KeyboardFormHandle, KeyboardSheetBody } from './KeyboardSheetBody';
 
 interface Row {
   key: number;
@@ -24,7 +24,8 @@ export const ItemsRequestSheet: React.FC<{ visible: boolean }> = ({ visible }) =
   const { order, partnerName, actions, closeSheet, busy } = useOrderCtx();
   const [rows, setRows] = useState<Row[]>([blank()]);
   const [error, setError] = useState<string | null>(null);
-  const flow = useFieldFlow(rows.flatMap((r) => [`n:${r.key}`, `t:${r.key}`]));
+  const form = useRef<KeyboardFormHandle>(null);
+  const fields = rows.flatMap((r) => [`n:${r.key}`, `t:${r.key}`]);
 
   useEffect(() => {
     if (!visible) return;
@@ -49,14 +50,18 @@ export const ItemsRequestSheet: React.FC<{ visible: boolean }> = ({ visible }) =
       visible={visible}
       title="What do you need?"
       onClose={closeSheet}
-      footer={
-        <View>
-          <InlineError text={error} />
-          <OrderButton label={order?.items.length ? 'Send updated items' : 'Send to host'} onPress={submit} disabled={!valid.length} loading={busy} />
-        </View>
-      }
+      keyboardManaged
     >
-      <ScrollView ref={flow.scrollRef} {...FORM_SCROLL} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: SP.sm, paddingBottom: SP.xl }}>
+      <KeyboardSheetBody
+        ref={form}
+        fields={fields}
+        footer={
+          <View>
+            <InlineError text={error} />
+            <OrderButton label={order?.items.length ? 'Send updated items' : 'Send to host'} onPress={submit} disabled={!valid.length} loading={busy} />
+          </View>
+        }
+      >
         {!!order?.rejectReason && (
           <View style={[styles.notice, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>
             <Text style={[styles.small, { color: colors.textSecondary }]}>Your last quote was rejected: {order.rejectReason}</Text>
@@ -64,15 +69,15 @@ export const ItemsRequestSheet: React.FC<{ visible: boolean }> = ({ visible }) =
         )}
         <Text style={[styles.small, { color: colors.textMuted }]}>{partnerName} will reply with a price for each item.</Text>
         {rows.map((r, i) => (
-          <View key={r.key} {...flow.row(`n:${r.key}`)} style={[styles.row, { borderColor: colors.surfaceBorder, backgroundColor: colors.background }]}>
+          <View key={r.key} style={[styles.row, { borderColor: colors.surfaceBorder, backgroundColor: colors.background }]}>
             <View style={styles.line}>
-              <TextInput
+              <FormInput
+                fieldId={`n:${r.key}`}
                 value={r.name}
                 onChangeText={(v) => set(r.key, { name: v })}
                 placeholder={`Item ${i + 1}`}
                 placeholderTextColor={colors.textMuted}
                 maxLength={ORDER_LIMITS.maxItemName}
-                {...flow.input(`n:${r.key}`)}
                 style={[styles.name, { color: colors.textPrimary }]}
               />
               <View style={styles.stepper}>
@@ -90,13 +95,13 @@ export const ItemsRequestSheet: React.FC<{ visible: boolean }> = ({ visible }) =
                 </TouchableOpacity>
               )}
             </View>
-            <TextInput
+            <FormInput
+              fieldId={`t:${r.key}`}
               value={r.note}
               onChangeText={(v) => set(r.key, { note: v })}
               placeholder="Note (optional): brand, size, ripeness"
               placeholderTextColor={colors.textMuted}
               maxLength={ORDER_LIMITS.maxNote}
-              {...flow.input(`t:${r.key}`, `n:${r.key}`)}
               style={[styles.note, { color: colors.textSecondary, borderTopColor: colors.surfaceBorder }]}
             />
           </View>
@@ -106,15 +111,15 @@ export const ItemsRequestSheet: React.FC<{ visible: boolean }> = ({ visible }) =
             onPress={() => {
               const nb = blank();
               setRows((x) => [...x, nb]);
-              flow.focus(`n:${nb.key}`);
-              flow.scrollToEnd();
+              form.current?.focus(`n:${nb.key}`);
+              form.current?.scrollToEnd();
             }}
             style={styles.add} accessibilityRole="button">
             <Ionicons name="add-circle-outline" size={20} color={colors.accentText} />
             <Text style={[styles.addText, { color: colors.accentText }]}>Add another item</Text>
           </TouchableOpacity>
         )}
-      </ScrollView>
+      </KeyboardSheetBody>
     </ChatSheet>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useTheme } from '../../../context/ThemeContext';
 import { R, SP } from '../../../theme/spacing';
@@ -7,7 +7,7 @@ import { ChatSheet } from '../ChatSheet';
 import { copyText, formatINR } from '../utils';
 import { useOrderCtx } from './OrderContext';
 import { InlineError, OrderButton } from './OrderUi';
-import { FORM_SCROLL } from './useFieldFlow';
+import { KeyboardSheetBody } from './KeyboardSheetBody';
 
 const POLL_MS = 6000;
 
@@ -88,8 +88,9 @@ export const PayQRSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
   );
 
   return (
-    <ChatSheet visible={visible} title="Pay to confirm your order" onClose={closeSheet} footer={footer}>
-      <ScrollView {...FORM_SCROLL} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={styles.body}>
+    <ChatSheet visible={visible} title="Pay to confirm your order" onClose={closeSheet} keyboardManaged>
+      <KeyboardSheetBody footer={footer}>
+      <View style={styles.body}>
         <Text style={[styles.amount, { color: colors.textPrimary }]}>{formatINR(pay?.amount ?? order?.quote?.guestShare ?? 0)}</Text>
         <Text style={[styles.sub, { color: colors.textMuted }]}>
           Paid to the company wallet, not to your neighbour. It is released to the host only after you both confirm you got your items, and refunded if the host does not order in time.
@@ -99,13 +100,14 @@ export const PayQRSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
           {pay?.upiUri ? <QRCode value={pay.upiUri} size={200} color="#000000" backgroundColor="#FFFFFF" /> : <View style={styles.qrEmpty} />}
         </View>
         {!!pay?.reference && <Text style={[styles.sub, { color: colors.textMuted }]}>Reference {pay.reference}</Text>}
-      </ScrollView>
+      </View>
+      </KeyboardSheetBody>
     </ChatSheet>
   );
 };
 
 const styles = StyleSheet.create({
-  body: { alignItems: 'center', gap: SP.sm, paddingBottom: SP.md },
+  body: { alignItems: 'center', gap: SP.sm },
   amount: { fontSize: 34, fontWeight: '800' },
   sub: { fontSize: 12, lineHeight: 17, textAlign: 'center' },
   qrTile: { padding: SP.lg, borderRadius: R.lg, borderWidth: 1, marginVertical: SP.sm },

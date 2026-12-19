@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { buildOrderQuote } from '@bulkup/shared';
 import { useTheme } from '../../../context/ThemeContext';
 import { R, SP } from '../../../theme/spacing';
@@ -8,25 +8,24 @@ import { formatINR } from '../utils';
 import { useOrderCtx } from './OrderContext';
 import { InlineError, OrderButton } from './OrderUi';
 import { QuoteAnswer, QuoteBody } from './QuoteCard';
-import { FORM_SCROLL, useFieldFlow } from './useFieldFlow';
+import { FormInput, KeyboardSheetBody } from './KeyboardSheetBody';
+import { OrderFormPage } from './OrderFormPage';
 
 const toNum = (s: string): number => (s.trim() === '' ? NaN : Number(s));
 
-type Flow = ReturnType<typeof useFieldFlow>;
-
-const Field: React.FC<{ id: string; flow: Flow; label: string; value: string; onChange: (v: string) => void; hint?: string }> = ({ id, flow, label, value, onChange, hint }) => {
+const Field: React.FC<{ id: string; label: string; value: string; onChange: (v: string) => void; hint?: string }> = ({ id, label, value, onChange, hint }) => {
   const { colors } = useTheme();
   return (
-    <View style={styles.field} {...flow.row(id)}>
+    <View style={styles.field}>
       <View style={{ flex: 1 }}>
         <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
         {!!hint && <Text style={[styles.hint, { color: colors.textMuted }]}>{hint}</Text>}
       </View>
-      <TextInput
+      <FormInput
+        fieldId={id}
         value={value}
         onChangeText={(v) => onChange(v.replace(/[^0-9.]/g, ''))}
         keyboardType="decimal-pad"
-        {...flow.input(id)}
         placeholder="0"
         placeholderTextColor={colors.textMuted}
         style={[styles.input, { color: colors.textPrimary, borderColor: colors.surfaceBorder, backgroundColor: colors.background }]}
@@ -49,7 +48,7 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
   const [hostItems, setHostItems] = useState('');
   const [share, setShare] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const flow = useFieldFlow([...(order?.items || []).map((_, i) => `p${i}`), 'delivery', 'platform', 'hostItems', 'share']);
+  const fields = [...(order?.items || []).map((_, i) => `p${i}`), 'delivery', 'platform', 'hostItems', 'share'];
 
   useEffect(() => {
     if (!visible || !order) return;
@@ -82,19 +81,19 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
   // ----- guest: review -----
   if (!isHost) {
     return (
-      <ChatSheet visible={visible} title="Quote from the host" onClose={closeSheet}>
-        <ScrollView ref={flow.scrollRef} {...FORM_SCROLL} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: SP.md, paddingBottom: SP.xl }}>
+      <ChatSheet visible={visible} title="Quote from the host" onClose={closeSheet} keyboardManaged>
+        <KeyboardSheetBody gap={SP.md}>
           {order.quote && order.status === 'QUOTED' ? (
             <>
               <QuoteBody quote={order.quote} guestName="You" />
-              <QuoteAnswer onDone={closeSheet} onInputFocus={flow.scrollToEnd} />
+              <QuoteAnswer onDone={closeSheet} />
             </>
           ) : (
             <Text style={[styles.hint, { color: colors.textSecondary }]}>
               {order.status === 'ITEMS_REQUESTED' ? `Waiting for ${partnerName} to send a quote.` : 'There is no open quote.'}
             </Text>
           )}
-        </ScrollView>
+        </KeyboardSheetBody>
       </ChatSheet>
     );
   }
@@ -115,10 +114,12 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
   };
 
   return (
-    <ChatSheet
+    // Long form: a full-screen page (title bar, scrolling body, pinned button) instead of a bottom sheet.
+    <OrderFormPage
       visible={visible}
       title={order.quote ? 'Update quote' : 'Send quote'}
       onClose={closeSheet}
+      fields={fields}
       footer={
         <View>
           <InlineError text={error} />
@@ -126,13 +127,12 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
         </View>
       }
     >
-      <ScrollView ref={flow.scrollRef} {...FORM_SCROLL} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: SP.xs, paddingBottom: SP.xl }}>
         <Text style={[styles.section, { color: colors.textMuted }]}>PRICE PER ITEM</Text>
         {order.items.map((it, i) => (
           <Field
             key={`${it.name}-${i}`}
             id={`p${i}`}
-            flow={flow}
+           
             label={`${it.qty}× ${it.name}`}
             hint={it.note}
             value={prices[i] ?? ''}
@@ -140,9 +140,9 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
           />
         ))}
         <Text style={[styles.section, { color: colors.textMuted }]}>FEES</Text>
-        <Field id="delivery" flow={flow} label="Delivery fee" value={delivery} onChange={setDelivery} />
-        <Field id="platform" flow={flow} label="Platform fee" value={platform} onChange={setPlatform} />
-        <Field id="hostItems" flow={flow} label="Your own items" hint="Used to split the fees fairly" value={hostItems} onChange={setHostItems} />
+        <Field id="delivery" label="Delivery fee" value={delivery} onChange={setDelivery} />
+        <Field id="platform" label="Platform fee" value={platform} onChange={setPlatform} />
+        <Field id="hostItems" label="Your own items" hint="Used to split the fees fairly" value={hostItems} onChange={setHostItems} />
         <View style={[styles.summary, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>
           {built.ok ? (
             <>
@@ -156,9 +156,8 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
             <Text style={[styles.hint, { color: colors.textSecondary }]}>{built.error}</Text>
           )}
         </View>
-        <Field id="share" flow={flow} label={`Change ${partnerName}'s share`} hint="Leave empty to use the suggestion" value={share} onChange={setShare} />
-      </ScrollView>
-    </ChatSheet>
+        <Field id="share" label={`Change ${partnerName}'s share`} hint="Leave empty to use the suggestion" value={share} onChange={setShare} />
+    </OrderFormPage>
   );
 };
 
