@@ -351,6 +351,50 @@ export class AuthService {
     }
   }
 
+  /** Every user id (used by the one-off profile-stats backfill). */
+  static async listUserIds(): Promise<string[]> {
+    if (isMongoConnected()) return (await UserModel.find().select('_id').lean()).map((u: any) => String(u._id));
+    return [...inMemoryUsers.keys()];
+  }
+
+  /** Raw profile counters of a user, or null when none were stored yet (see ProfileStatsService). */
+  static async getStatsRaw(userId: string): Promise<Record<string, any> | null> {
+    const pick = (u: any) =>
+      u && u.ratingBreakdown && typeof u.completedOrders === 'number'
+        ? {
+            completedOrders: u.completedOrders,
+            completedAsHost: u.completedAsHost || 0,
+            completedAsGuest: u.completedAsGuest || 0,
+            ratingAvg: u.ratingAvg || 0,
+            ratingCount: u.ratingCount || 0,
+            ratingBreakdown: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, ...(u.ratingBreakdown || {}) },
+            ratingTags: { ...(u.ratingTags || {}) },
+          }
+        : null;
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) return pick(await UserModel.findById(userId).lean());
+    return pick(inMemoryUsers.get(userId));
+  }
+
+  /** Atomic counter update: `inc` adds (paths like "ratingBreakdown.5"), `set` replaces. */
+  static async applyStats(userId: string, change: { inc?: Record<string, number>; set?: Record<string, unknown> }): Promise<void> {
+    const mem: any = inMemoryUsers.get(userId);
+    if (mem) {
+      for (const [path, by] of Object.entries(change.inc || {})) {
+        const parts = path.split('.');
+        let o = mem;
+        for (const k of parts.slice(0, -1)) o = o[k] = o[k] || {};
+        o[parts[parts.length - 1]] = (o[parts[parts.length - 1]] || 0) + by;
+      }
+      Object.assign(mem, change.set || {});
+    }
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
+      const update: any = {};
+      if (change.inc && Object.keys(change.inc).length) update.$inc = change.inc;
+      if (change.set && Object.keys(change.set).length) update.$set = change.set;
+      if (Object.keys(update).length) await UserModel.updateOne({ _id: userId }, update);
+    }
+  }
+
   static async getUserById(userId: string): Promise<UserProfile | null> {
     if (isMongoConnected() && mongoose.Types.ObjectId.isValid(userId)) {
       const doc = await UserModel.findById(userId).lean();

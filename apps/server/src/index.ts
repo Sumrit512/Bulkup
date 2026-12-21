@@ -8,6 +8,9 @@ import userRoutes from './routes/userRoutes';
 import whatsappRoutes from './routes/whatsappRoutes';
 import pingRoutes from './routes/pingRoutes';
 import pairRoutes from './routes/pairRoutes';
+import orderRoutes from './routes/orderRoutes';
+import { OrderService } from './services/orderService';
+import { RequestExpiryService } from './services/requestExpiryService';
 import { WhatsAppService } from './services/whatsappService';
 import { SocketService } from './services/socketService';
 import { PairService } from './services/pairService';
@@ -64,6 +67,7 @@ app.use('/api/users', userRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/pings', pingRoutes);
 app.use('/api/pairs', pairRoutes);
+app.use('/api/orders', orderRoutes);
 
 // Start Server
 async function start() {
@@ -76,6 +80,9 @@ async function start() {
       return pair.requesterId === userId || pair.targetUserId === userId;
     },
   });
+
+  OrderService.startSweeper(); // auto refund / auto release timers
+  RequestExpiryService.start(); // unmatched requests expire
 
   const server = httpServer.listen(PORT, () => {
     console.log(`\n🚀 [${APP_CONFIG.appName} Backend] running on http://localhost:${PORT}`);

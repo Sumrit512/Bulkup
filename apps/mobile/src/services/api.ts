@@ -21,6 +21,12 @@ import {
   UpdateProfileDTO,
   UserProfile,
   VerifyOtpResponse,
+  OrderItem,
+  OrderMode,
+  OrderView,
+  PendingOrderPrompt,
+  ReviewsPage,
+  REVIEWS_PAGE_SIZE,
 } from '@bulkup/shared';
 
 // Determine default host based on runtime platform & Expo host IP
@@ -411,6 +417,19 @@ export const api = {
     }
   },
 
+  /** Reviews of a user (or my own with 'me'), newest first. `cursor` comes from the previous page. */
+  async getReviews(userId: string | 'me', cursor?: string | null, limit = REVIEWS_PAGE_SIZE): Promise<ReviewsPage | null> {
+    try {
+      const q = `?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const path = userId === 'me' ? 'me/reviews' : `${userId}/reviews`;
+      const res = await fetch(`${API_BASE_URL}/api/users/${path}${q}`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: ReviewsPage }>(res);
+      return json.data;
+    } catch {
+      return null;
+    }
+  },
+
   async getMyStats(): Promise<UserStats | null> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/users/me/stats`, { headers: authHeaders() });
@@ -641,4 +660,89 @@ export const api = {
       return [];
     }
   },
+};
+
+// ---------- guaranteed order flow (additive; nothing above uses this) ----------
+
+export interface OrderApiResult {
+  /** Latest order as this user may see it; null when none exists or the call failed. */
+  view: OrderView | null;
+  /** Error message to show, or null on success. */
+  error: string | null;
+  /** The server did nothing because it was already done. */
+  changed?: boolean;
+  /** Extra flags from the server, e.g. { paid: false } after "I've paid". */
+  extra?: Record<string, unknown>;
+}
+
+async function orderCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<OrderApiResult> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/orders/${path}`, {
+      method,
+      headers: authHeaders(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    });
+    const json = await parseJsonOrThrow<{ data?: OrderView; changed?: boolean } & Record<string, unknown>>(res);
+    const { data, changed, success, ...extra } = json;
+    return { view: data ?? null, error: null, changed, extra };
+  } catch (err: any) {
+    return { view: null, error: err?.message || 'Something went wrong' };
+  }
+}
+
+export const orderApi = {
+  get: (pairId: string) => orderCall('GET', pairId),
+  start: (pairId: string) => orderCall('POST', `${pairId}/start`),
+  proposeHost: (pairId: string, hostUserId: string) => orderCall('POST', `${pairId}/host/propose`, { hostUserId }),
+  acceptHost: (pairId: string) => orderCall('POST', `${pairId}/host/accept`),
+  offerGuarantee: (pairId: string) => orderCall('POST', `${pairId}/mode/offer`),
+  proposeSwitch: (pairId: string) => orderCall('POST', `${pairId}/mode/switch`),
+  acceptOffer: (pairId: string) => orderCall('POST', `${pairId}/mode/accept`),
+  declineOffer: (pairId: string) => orderCall('POST', `${pairId}/mode/decline`),
+  sendItems: (pairId: string, items: OrderItem[], note?: string) => orderCall('POST', `${pairId}/items`, { items, ...(note ? { note } : {}) }),
+  sendQuote: (
+    pairId: string,
+    q: { unitPrices: number[]; deliveryFee: number; platformFee: number; hostItemsTotal?: number; guestShare?: number }
+  ) => orderCall('POST', `${pairId}/quote`, q),
+  acceptQuote: (pairId: string) => orderCall('POST', `${pairId}/quote/accept`),
+  rejectQuote: (pairId: string, reason: string) => orderCall('POST', `${pairId}/quote/reject`, { reason }),
+  pay: (pairId: string) => orderCall('POST', `${pairId}/pay`),
+  verifyPayment: (pairId: string) => orderCall('POST', `${pairId}/pay/verify`),
+  simulatePayment: (pairId: string) => orderCall('POST', `${pairId}/dev/simulate-payment`),
+  markPlaced: (pairId: string) => orderCall('POST', `${pairId}/placed`),
+  markReceived: (pairId: string) => orderCall('POST', `${pairId}/received`),
+  report: (pairId: string, reason: string) => orderCall('POST', `${pairId}/report`, { reason }),
+  cancel: (pairId: string, reason?: string) => orderCall('POST', `${pairId}/cancel`, { reason }),
+};
+
+// ---------- rating popups after a completed order (additive) ----------
+
+async function promptPost(pairId: string, path: string, body: Record<string, unknown> = {}): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/orders/${pairId}/prompts/${path}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+    });
+    await parseJsonOrThrow<{ success?: boolean }>(res);
+    return null;
+  } catch (err: any) {
+    return err?.message || 'Something went wrong';
+  }
+}
+
+export const orderPromptApi = {
+  pending: async (): Promise<PendingOrderPrompt[]> => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/orders/pending-prompts`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data?: PendingOrderPrompt[] }>(res);
+      return json.data || [];
+    } catch {
+      return [];
+    }
+  },
+  rate: (pairId: string, stars: number, comment: string, tags: string[]) => promptPost(pairId, 'rating', { stars, comment, tags }),
+  skipRating: (pairId: string) => promptPost(pairId, 'rating/skip'),
+  rateApp: (pairId: string, stars: number, comment: string, appVersion: string) => promptPost(pairId, 'app', { stars, comment, appVersion }),
+  skipApp: (pairId: string) => promptPost(pairId, 'app/skip'),
 };

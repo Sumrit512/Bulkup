@@ -44,6 +44,8 @@ const PingSchema = new Schema(
     },
     isDemo: { type: Boolean, default: false },
     expiresAt: { type: Date, required: true },
+    /** Optional (old pings have none): end of the search window, see RequestExpiryService. */
+    searchExpiresAt: { type: Date, default: null },
   },
   {
     timestamps: true,

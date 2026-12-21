@@ -9,6 +9,9 @@ export const REPORT_LIMIT_PER_HOUR = 5;
 const memoryReports: Array<{ reporterId: string; reportedUserId: string; pairRequestId: string; reason: ReportReason; note: string; createdAt: Date }> = [];
 
 export class ModerationService {
+  /** Screens a short user text (see screenUserText below). */
+  static screenText: typeof screenUserText;
+
   /** Block `targetId` for `userId`. Requires the two to share a pair. Silent for the blocked user. */
   static async block(userId: string, targetId: string, blocked: boolean): Promise<{ ok: boolean; error?: string }> {
     if (!targetId || typeof targetId !== 'string' || targetId === userId) return { ok: false, error: 'Invalid user' };
@@ -56,3 +59,26 @@ export class ModerationService {
     });
   }
 }
+
+// ---------- free text (review comments) ----------
+
+const BAD_WORDS = ['fuck', 'shit', 'bitch', 'asshole', 'bastard', 'cunt', 'slut', 'whore', 'madarchod', 'bhenchod', 'behenchod', 'chutiya', 'gandu', 'randi', 'harami', 'kamina'];
+const BAD_RE = new RegExp(`(^|[^a-z])(${BAD_WORDS.join('|')})`, 'i');
+const LEET: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '@': 'a', '$': 's' };
+
+/**
+ * Screens a short user text (a review comment) before it is stored or shown to somebody else.
+ * Rejects abuse, links, e-mail addresses and phone numbers (a review must not become a way to share contact details).
+ */
+export function screenUserText(raw: unknown): { ok: true; text: string } | { ok: false; error: string } {
+  const text = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+  if (!text) return { ok: true, text: '' };
+  const folded = text.toLowerCase().replace(/[01345@$]/g, (c) => LEET[c]).replace(/[^a-z\s]/g, '');
+  if (BAD_RE.test(folded) || BAD_RE.test(text)) return { ok: false, error: 'Please keep the comment polite' };
+  if (/https?:\/\/|www\.|\.(com|in|net|org)\b/i.test(text)) return { ok: false, error: 'Links are not allowed in a comment' };
+  if (/\S+@\S+\.\S+/.test(text)) return { ok: false, error: 'Please do not share e-mail addresses' };
+  if (/(\+?\d[\s-]?){10,}/.test(text)) return { ok: false, error: 'Please do not share phone numbers' };
+  return { ok: true, text };
+}
+
+ModerationService.screenText = screenUserText;

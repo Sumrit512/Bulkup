@@ -7,6 +7,8 @@ const RatingSchema = new Schema(
     ratedUserId: { type: String, required: true, index: true },
     stars: { type: Number, required: true, min: 1, max: 5 },
     comment: { type: String, default: '', maxlength: 140 },
+    /** Quick tags picked in the order rating popup. Optional: older ratings have none. */
+    tags: { type: [String], default: [] },
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );

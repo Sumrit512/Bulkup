@@ -14,6 +14,14 @@ const UserSchema = new Schema(
     blockedUserIds: { type: [String], default: [] },
     readReceipts: { type: Boolean, default: true },
     pushTokens: { type: [String], default: [] },
+    // Profile counters (see ProfileStatsService). All optional: a user without them is computed on first read or by the backfill.
+    completedOrders: { type: Number },
+    completedAsHost: { type: Number },
+    completedAsGuest: { type: Number },
+    ratingAvg: { type: Number },
+    ratingCount: { type: Number },
+    ratingBreakdown: { type: Schema.Types.Mixed },
+    ratingTags: { type: Schema.Types.Mixed },
   },
   {
     timestamps: true,

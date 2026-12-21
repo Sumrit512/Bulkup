@@ -8,6 +8,8 @@ interface Props {
   onClose: () => void;
   /** Pinned under the scrolling body, always visible above the keyboard. */
   footer?: React.ReactNode;
+  /** The content (KeyboardSheetBody) measures the keyboard and fits itself: skip the lift and height cap done here. */
+  keyboardManaged?: boolean;
   children: React.ReactNode;
 }
 
@@ -16,7 +18,7 @@ interface Props {
  * Uses the JS-driven Animated API on purpose (no native driver, no Modal "slide"), so layout never
  * depends on the reanimated / new-architecture native animation path.
  */
-export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children }) => {
+export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, keyboardManaged, children }) => {
   const { colors } = useTheme();
   const { height: screenH } = useWindowDimensions();
   const [rootHeight, setRootHeight] = useState(0);
@@ -53,7 +55,7 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
 
   // Lift the sheet by the part of the keyboard that overlaps this window (no KeyboardAvoidingView).
   useEffect(() => {
-    if (!mounted) return;
+    if (!mounted || keyboardManaged) return;
     const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const apply = (h: number) => {
@@ -77,7 +79,7 @@ export const SheetModal: React.FC<Props> = ({ visible, onClose, footer, children
       kb.setValue(0);
       setKbHeight(0);
     };
-  }, [mounted, kb, modalH]);
+  }, [mounted, kb, modalH, keyboardManaged]);
 
   const pan = useMemo(
     () =>

@@ -21,6 +21,8 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { ChatMoreSheet } from '../components/chat/ChatMoreSheet';
 import { Toast } from '../components/chat/Toast';
+import { NoMatchCard, SearchingPanel, retryPing } from '../components/SearchingPanel';
+import { useRequestExpired } from '../hooks/useRequestExpired';
 
 interface MyPingsScreenProps {
   onBack: () => void;
@@ -83,6 +85,7 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
     myPings,
     pairRequests,
     cancelPing,
+    refreshPings,
     respondPair,
     getPlatformRestrictionReason,
     deletePairChat,
@@ -131,6 +134,11 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
   }, [pairRequests]);
 
   const activeMyPings = myPings.filter((p) => p.status === 'active');
+  // Requests that searched for a neighbour and found none (last 24 h). "Close" cancels them, so they leave this list.
+  const noMatchPings = myPings.filter(
+    (p) => p.status === 'expired' && p.searchExpiresAt && Date.now() - new Date(p.searchExpiresAt).getTime() < 24 * 3600_000
+  );
+  useRequestExpired(() => void refreshPings());
 
   const confirmDestructive = (
     title: string,
@@ -544,15 +552,22 @@ export const MyPingsScreen: React.FC<MyPingsScreenProps> = ({ onBack, onOpenChat
             </View>
           ) : (
             activeMyPings.map((ping) => (
-              <PingCard
-                key={ping.id}
-                ping={ping}
-                isOwnPing
-                onCancel={cancelPing}
-                onRequestPair={() => {}}
-              />
+              <View key={ping.id}>
+                <PingCard ping={ping} isOwnPing onCancel={cancelPing} onRequestPair={() => {}} />
+                {!!ping.searchExpiresAt && (
+                  <SearchingPanel
+                    ping={ping}
+                    onRetry={(p) => retryPing(p, refreshPings)}
+                    onClose={async (p) => void (await cancelPing(p.id))}
+                    onElapsed={() => void refreshPings()}
+                  />
+                )}
+              </View>
             ))
           )}
+          {noMatchPings.map((ping) => (
+            <NoMatchCard key={ping.id} ping={ping} onRetry={(p) => retryPing(p, refreshPings)} onClose={async (p) => void (await cancelPing(p.id))} />
+          ))}
         </View>
       </ScrollView>
 

@@ -1,3 +1,5 @@
+import type { Order } from './order';
+import type { ProfileStatsView } from './profile';
 // ==========================================
 // Shared Types & Constants for CartPool / BulkUp
 // ==========================================
@@ -116,6 +118,8 @@ export interface Ping {
   status: PingStatus;
   isDemo?: boolean;
   expiresAt: string | Date;
+  /** Optional: end of the "searching for a neighbour" window. An unmatched ping past this becomes status 'expired'. */
+  searchExpiresAt?: string | Date | null;
   createdAt: string | Date;
   distanceMeters?: number; // calculated relative to query location
 }
@@ -151,7 +155,11 @@ export interface PairRequest {
 }
 
 export type MessageStatus = 'sent' | 'delivered' | 'read';
-export type MessageType = 'text' | 'items' | 'location' | 'upi' | 'status' | 'system' | 'split' | 'image';
+export type MessageType = 'text' | 'items' | 'location' | 'upi' | 'status' | 'system' | 'split' | 'image'
+  // Order flow cards (additive, see order.ts). Older builds fall back to the plain text of the message.
+  | 'order_host' | 'order_mode' | 'order_items' | 'order_quote' | 'order_payment' | 'order_status'
+  // Recipient-only review card (see visibleTo). Older builds show the plain text of the message.
+  | 'review';
 
 export interface ChatItem {
   name: string;
@@ -229,6 +237,8 @@ export interface ChatMessage {
   deliveredAt?: string | Date | null;
   readAt?: string | Date | null;
   deletedAt?: string | Date | null;
+  /** Optional. When set, only these users may see the message (the other person's list, previews and sockets skip it). */
+  visibleTo?: string[] | null;
 }
 
 export type ReportReason = 'spam' | 'abusive' | 'scam' | 'other';
@@ -386,6 +396,60 @@ export function derivePoolStage(
     }
   }
   return order[idx];
+}
+
+/**
+ * The stage the progress bar shows. One place decides it:
+ *  - Paired: the two users are matched.
+ *  - Items: (guaranteed flow) the guest has sent items, the quote / payment is under way.
+ *  - Ordered: order ORDER_PLACED, or the delivery tracker reports ORDERED or later.
+ *  - Delivered: order HOST_RECEIVED / GUEST_RECEIVED / RELEASED, or the delivery tracker says DELIVERED.
+ * `legacyStage` is what the bar showed before (from the chat's status messages and cart): it is the fallback when there is
+ * no order or the chat is Without app, and the bar never moves backwards from it. A disputed order keeps the stage it
+ * was in; a cancelled or refunded order adds nothing.
+ * `delivery` is any object with a `stage` string (the delivery tracker), so this works before that module exists.
+ */
+export function getPoolStage(
+  pair: Pick<PairRequest, 'status' | 'deliveredAt' | 'cartLocked'>,
+  order?: Pick<Order, 'status' | 'items' | 'dispute'> | null,
+  delivery?: { stage?: string | null } | null,
+  legacyStage?: PoolStage
+): PoolStage {
+  const ranks: PoolStage[] = ['paired', 'items', 'ordered', 'delivered'];
+  let best: PoolStage =
+    legacyStage ?? (pair.deliveredAt || pair.status === 'completed' ? 'delivered' : pair.cartLocked ? 'ordered' : 'paired');
+  const bump = (s: PoolStage) => {
+    if (ranks.indexOf(s) > ranks.indexOf(best)) best = s;
+  };
+
+  if (order) {
+    const status = order.status === 'DISPUTED' ? order.dispute?.fromStatus : order.status;
+    switch (status) {
+      case 'ORDER_PLACED':
+        bump('ordered');
+        break;
+      case 'HOST_RECEIVED':
+      case 'GUEST_RECEIVED':
+      case 'RELEASED':
+        bump('delivered');
+        break;
+      case 'ITEMS_REQUESTED':
+        if (order.items.length > 0) bump('items');
+        break;
+      case 'QUOTED':
+      case 'ACCEPTED':
+      case 'PAID':
+        bump('items');
+        break;
+      default:
+        break; // HOST_PENDING, MODE_PENDING, WITHOUT_APP, CANCELLED, REFUNDED: nothing to add
+    }
+  }
+
+  const d = String(delivery?.stage ?? '').trim().toUpperCase();
+  if (d === 'DELIVERED') bump('delivered');
+  else if (d && d !== 'NONE' && d !== 'PENDING') bump('ordered'); // ORDERED or any later tracker stage
+  return best;
 }
 
 export interface CreatePingDTO {
@@ -587,6 +651,8 @@ export interface NeighbourProfile {
   phoneVerified: boolean;
   memberSince: string | Date | null;
   recentRatings: RatingEntry[];
+  /** Order history, rating summary and badges. Optional: older servers do not send it. */
+  stats?: ProfileStatsView;
 }
 export interface UserStats {
   savedThisMonth: number;
@@ -594,6 +660,8 @@ export interface UserStats {
   pairsCompleted: number;
   ratingAvg: number;
   ratingCount: number;
+  /** Order history, rating summary and badges. Optional: older servers do not send it. */
+  stats?: ProfileStatsView;
 }
 
 /** Single-line chat preview text for conversation lists. */
@@ -630,3 +698,24 @@ export function formatMessagePreview(m: {
       return String(m.text || '').trim();
   }
 }
+
+export * from './order';
+export * from './profile';
+
+// ---------- unmatched request expiry ----------
+
+/** Socket event sent to the owner when an unmatched request ran out of time. */
+export const REQUEST_EXPIRED_EVENT = 'request:expired';
+export interface RequestExpiredEvent {
+  pingId: string;
+  ping: Ping;
+}
+export const REQUEST_EXPIRY_DEFAULT_MINUTES = 10;
+
+/** Messages shown in turn (every 4 seconds) while a request is searching. */
+export const SEARCHING_MESSAGES = [
+  'Hold tight, finding a neighbour near you',
+  'Checking nearby orders',
+  'Almost there, good things take a minute',
+  'Still looking, more neighbours are joining',
+] as const;
