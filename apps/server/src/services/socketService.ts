@@ -14,6 +14,7 @@ import {
   PairRequest,
   PresenceUpdate,
   SOCKET_EVENTS as EV,
+  REQUEST_EXPIRED_EVENT, RATING_RECEIVED_EVENT,
 } from '@bulkup/shared';
 import { AuthService } from './authService';
 import { ChatService } from './chatService';
@@ -93,6 +94,12 @@ export class SocketService {
   /** Deliver a message to one user's own sockets (used when a card is posted on someone's behalf, so they see it too). */
   static emitMessageToUser(userId: string, message: ChatMessage) {
     this.io?.to(`user:${userId}`).emit(EV.messageNew, message);
+  }
+
+  /** A recipient-only message (ChatMessage.visibleTo): the new-message event plus the legacy chat:message, to that user's sockets only. */
+  static emitPrivateMessage(userId: string, message: ChatMessage) {
+    this.io?.to(`user:${userId}`).emit(EV.messageNew, message);
+    this.io?.to(`user:${userId}`).emit('chat:message', message);
   }
 
   static emitStatus(toUserId: string, event: MessageStatusEvent) {
@@ -291,6 +298,16 @@ export class SocketService {
     this.io = io;
     console.log('⚡ [Socket.io] Real-time sync server initialized');
     return io;
+  }
+
+  /** A request of this user ran out of time without a match. */
+  static emitRequestExpired(userId: string, payload: unknown) {
+    this.io?.to(`user:${userId}`).emit(REQUEST_EXPIRED_EVENT, payload);
+  }
+
+  /** Someone just rated this user (drives the in-app toast). */
+  static emitRatingReceived(userId: string, payload: unknown) {
+    this.io?.to(`user:${userId}`).emit(RATING_RECEIVED_EVENT, payload);
   }
 
   static emitPingsChanged(meta?: {

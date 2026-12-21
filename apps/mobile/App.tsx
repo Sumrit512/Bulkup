@@ -21,6 +21,7 @@ import { AuthScreen } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { MyPingsScreen } from './src/screens/MyPingsScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
+import { RatingToast } from './src/components/RatingToast';
 import { OrderPromptsGate } from './src/components/chat/order/OrderPromptsGate';
 import { R, SP, TYPE, cardStyle } from './src/theme/spacing';
 
@@ -104,6 +105,7 @@ function MainApp() {
 
       {/* Rating popups after a completed order (shown only when the server has one waiting) */}
       <OrderPromptsGate />
+      <RatingToast />
 
       {/* Real-time Floating Notification Toast */}
       {liveBanner && !isViewingSameChat && (

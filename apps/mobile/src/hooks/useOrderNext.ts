@@ -19,11 +19,11 @@ export function useRunOrderNext() {
           },
         ]);
       switch (key) {
+        // The host choice is a card in the chat now. These two only start or confirm it.
         case 'choose_host':
+          return void actions.start();
         case 'accept_host':
-          return openSheet('host');
-        case 'choose_mode':
-          return openSheet('mode');
+          return void actions.acceptHost();
         case 'send_items':
           return openSheet('items');
         case 'send_quote':

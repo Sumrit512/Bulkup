@@ -67,6 +67,7 @@ type Internal = ChatMessage & { suppressed?: boolean };
 function shapeFor(messages: Internal[], viewerId: string, viewerReceipts: boolean): ChatMessage[] {
   return messages
     .filter((m) => !(m.suppressed && m.senderId !== viewerId))
+    .filter((m) => !m.visibleTo || m.visibleTo.includes(viewerId))
     .map(({ suppressed, ...m }) =>
       !viewerReceipts && m.senderId === viewerId && m.status === 'read' ? { ...m, status: 'delivered' as MessageStatus } : m
     );
@@ -88,6 +89,13 @@ function validate(
     const text = typeof input.text === 'string' ? input.text.trim().slice(0, 300) : '';
     const payload = input.payload && typeof input.payload === 'object' ? (input.payload as MessagePayload) : null;
     if (!text || !payload) return { ok: false, error: 'Invalid order message' };
+    return { ok: true, type, text, payload };
+  }
+  // Review cards are server-only too ('review' is not in CLIENT_TYPES).
+  if (allowSystem && type === 'review') {
+    const text = typeof input.text === 'string' ? input.text.trim().slice(0, 300) : '';
+    const payload = input.payload && typeof input.payload === 'object' ? (input.payload as MessagePayload) : null;
+    if (!text || !payload) return { ok: false, error: 'Invalid review message' };
     return { ok: true, type, text, payload };
   }
   if (!CLIENT_TYPES.includes(type)) return { ok: false, error: 'Unsupported message type' };
@@ -201,7 +209,7 @@ export class ChatService {
     opts: { limit?: number; before?: string; viewerId?: string } = {}
   ): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
     const raw = await this.listRaw(pairId, opts);
-    if (!opts.viewerId) return { messages: raw.messages.map(({ suppressed, ...m }: Internal) => m), hasMore: raw.hasMore };
+    if (!opts.viewerId) return { messages: raw.messages.filter((m: Internal) => !m.visibleTo).map(({ suppressed, ...m }: Internal) => m), hasMore: raw.hasMore };
     const receipts = await AuthService.readReceiptsOn(opts.viewerId);
     return { messages: shapeFor(raw.messages, opts.viewerId, receipts), hasMore: raw.hasMore };
   }
@@ -255,7 +263,7 @@ export class ChatService {
     pairId: string,
     sender: { id: string; name: string },
     input: SendInput,
-    opts: { system?: boolean } = {}
+    opts: { system?: boolean; visibleTo?: string[] } = {}
   ): Promise<SendResult> {
     const pair = await this.assertMember(pairId, sender.id);
     if (!pair) return fail('Not authorized for this conversation', 403);
@@ -317,6 +325,7 @@ export class ChatService {
       readAt: null,
       deletedAt: null,
       suppressed,
+      ...(opts.visibleTo?.length ? { visibleTo: opts.visibleTo } : {}),
       createdAt: now,
       ...(clientId ? { clientId } : {}),
     };
@@ -340,7 +349,10 @@ export class ChatService {
     }
 
     const { suppressed: _s, ...publicMessage } = message;
-    if (!suppressed) {
+    if (!suppressed && opts.visibleTo?.length) {
+      // Recipient-only card: only the listed users' sockets get it (never the sender, never the pair room).
+      for (const uid of opts.visibleTo) SocketService.emitPrivateMessage(uid, publicMessage);
+    } else if (!suppressed) {
       SocketService.notifyNewMessage(publicMessage, pair, partnerId);
       // Push only when the partner has no live socket, has not muted this chat and is a real user.
       if (

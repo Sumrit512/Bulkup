@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { OrderItem, OrderMode, OrderView, isOrderMessageType } from '@bulkup/shared';
+import { OrderItem, OrderView, isOrderMessageType } from '@bulkup/shared';
 import { OrderApiResult, orderApi } from '../services/api';
 import { useSocket } from '../context/SocketContext';
 import type { UiMessage } from './useChat';
@@ -8,8 +8,14 @@ export interface OrderActions {
   start: () => Promise<string | null>;
   proposeHost: (hostUserId: string) => Promise<string | null>;
   acceptHost: () => Promise<string | null>;
-  chooseMode: (mode: OrderMode) => Promise<string | null>;
-  sendItems: (items: OrderItem[]) => Promise<string | null>;
+  /** Send "Use CartPool guarantee". The other person accepts or declines. */
+  offerGuarantee: () => Promise<string | null>;
+  /** After the guarantee started: ask to go back to chat only (needs the other person to agree). */
+  proposeSwitch: () => Promise<string | null>;
+  /** Accept the pending offer or switch proposal sent by the other person. */
+  acceptOffer: () => Promise<string | null>;
+  declineOffer: () => Promise<string | null>;
+  sendItems: (items: OrderItem[], note?: string) => Promise<string | null>;
   sendQuote: (q: { unitPrices: number[]; deliveryFee: number; platformFee: number; hostItemsTotal?: number; guestShare?: number }) => Promise<string | null>;
   acceptQuote: () => Promise<string | null>;
   rejectQuote: (reason: string) => Promise<string | null>;
@@ -83,8 +89,11 @@ export function useOrder(opts: { pairId: string; messages: UiMessage[] }) {
       start: () => err(() => orderApi.start(pairId)),
       proposeHost: (id) => err(() => orderApi.proposeHost(pairId, id)),
       acceptHost: () => err(() => orderApi.acceptHost(pairId)),
-      chooseMode: (m) => err(() => orderApi.chooseMode(pairId, m)),
-      sendItems: (items) => err(() => orderApi.sendItems(pairId, items)),
+      offerGuarantee: () => err(() => orderApi.offerGuarantee(pairId)),
+      proposeSwitch: () => err(() => orderApi.proposeSwitch(pairId)),
+      acceptOffer: () => err(() => orderApi.acceptOffer(pairId)),
+      declineOffer: () => err(() => orderApi.declineOffer(pairId)),
+      sendItems: (items, note) => err(() => orderApi.sendItems(pairId, items, note)),
       sendQuote: (q) => err(() => orderApi.sendQuote(pairId, q)),
       acceptQuote: () => err(() => orderApi.acceptQuote(pairId)),
       rejectQuote: (reason) => err(() => orderApi.rejectQuote(pairId, reason)),

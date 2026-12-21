@@ -24,6 +24,28 @@ router.get('/me/stats', requireAuth, async (req: AuthenticatedRequest, res: Resp
   }
 });
 
+// GET /api/users/me/reviews?cursor=&limit= — my own reviews, newest first (before /:id so "me" is not an id)
+router.get('/me/reviews', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await ProfileService.reviews(req.user!.id, req.user!.id, { cursor: req.query.cursor, limit: req.query.limit });
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true, data: r.page });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/users/:id/reviews?cursor=&limit= — a neighbour's reviews (only people who share a chat)
+router.get('/:id/reviews', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const r = await ProfileService.reviews(req.user!.id, req.params.id as string, { cursor: req.query.cursor, limit: req.query.limit });
+    if (!r.ok) return res.status(r.code).json({ error: r.error });
+    return res.json({ success: true, data: r.page });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // GET /api/users/:id/profile — only for people who share a chat with the caller
 router.get('/:id/profile', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {

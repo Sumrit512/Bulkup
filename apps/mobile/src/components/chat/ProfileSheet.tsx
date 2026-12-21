@@ -7,6 +7,8 @@ import { R, SP, cardStyle } from '../../theme/spacing';
 import { api } from '../../services/api';
 import { SheetModal } from './SheetModal';
 import { Stars } from './DoneSheet';
+import { ProfileStatsBlock } from '../profile/ProfileStatsBlock';
+import { ReviewsList } from '../profile/ReviewsList';
 
 interface Props {
   visible: boolean;
@@ -82,7 +84,10 @@ export const ProfileSheet: React.FC<Props> = ({ visible, onClose, userId, name, 
               </View>
             </View>
 
-            {profile.recentRatings.length > 0 && (
+            {profile.stats && <ProfileStatsBlock stats={profile.stats} />}
+            <ReviewsList userId={userId} active={visible} />
+
+            {!profile.stats && profile.recentRatings.length > 0 && (
               <View style={{ alignSelf: 'stretch', marginTop: SP.md }}>
                 <Text style={[styles.section, { color: colors.accentText }]}>WHAT NEIGHBOURS SAY</Text>
                 {profile.recentRatings.map((r, i) => (

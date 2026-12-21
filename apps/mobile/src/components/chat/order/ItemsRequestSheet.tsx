@@ -6,106 +6,113 @@ import { useTheme } from '../../../context/ThemeContext';
 import { MIN_TOUCH, R, SP } from '../../../theme/spacing';
 import { ChatSheet } from '../ChatSheet';
 import { useOrderCtx } from './OrderContext';
-import { InlineError, OrderButton } from './OrderUi';
+import { InlineError, OrderButton, TABULAR, useAct } from './OrderUi';
 import { FormInput, KeyboardFormHandle, KeyboardSheetBody } from './KeyboardSheetBody';
 
 interface Row {
   key: number;
   name: string;
   qty: number;
+  /** Notes written on an earlier version of the list are kept as they were. */
   note: string;
 }
 let rowKey = 1;
 const blank = (): Row => ({ key: rowKey++, name: '', qty: 1, note: '' });
 
-/** Guest: what do you want, how many, any notes. Can be sent again after a rejected quote. */
+/**
+ * Guest: the shopping list. One row per item (name, quantity stepper, delete), an "Add item" row, a running count, one optional
+ * note for the whole list and a "Send list" button that stays above the keyboard. Can be sent again after a declined quote.
+ */
 export const ItemsRequestSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
   const { colors } = useTheme();
-  const { order, partnerName, actions, closeSheet, busy } = useOrderCtx();
+  const { order, partnerName, actions, closeSheet } = useOrderCtx();
   const [rows, setRows] = useState<Row[]>([blank()]);
-  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const { busy, error, run, retry, clear } = useAct();
   const form = useRef<KeyboardFormHandle>(null);
-  const fields = rows.flatMap((r) => [`n:${r.key}`, `t:${r.key}`]);
+  const fields = [...rows.map((r) => `n:${r.key}`), 'note'];
 
   useEffect(() => {
     if (!visible) return;
-    setError(null);
+    clear();
     const prev = order?.items || [];
     setRows(prev.length ? prev.map((i) => ({ key: rowKey++, name: i.name, qty: i.qty, note: i.note || '' })) : [blank()]);
+    setNote(order?.itemsNote || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
   const set = (key: number, patch: Partial<Row>) => setRows((r) => r.map((x) => (x.key === key ? { ...x, ...patch } : x)));
   const valid = rows.filter((r) => r.name.trim());
-  const submit = async () => {
-    setError(null);
-    const items: OrderItem[] = valid.map((r) => ({ name: r.name.trim(), qty: r.qty, ...(r.note.trim() ? { note: r.note.trim() } : {}) }));
-    const err = await actions.sendItems(items);
-    if (err) setError(err);
-    else closeSheet();
-  };
+  const units = valid.reduce((n, r) => n + r.qty, 0);
+  const remove = (key: number) => setRows((x) => (x.length > 1 ? x.filter((y) => y.key !== key) : [{ ...blank() }]));
+  const submit = () =>
+    run(async () => {
+      const items: OrderItem[] = valid.map((r) => ({ name: r.name.trim(), qty: r.qty, ...(r.note.trim() ? { note: r.note.trim() } : {}) }));
+      const err = await actions.sendItems(items, note.trim() || undefined);
+      if (!err) closeSheet();
+      return err;
+    });
 
   return (
-    <ChatSheet
-      visible={visible}
-      title="What do you need?"
-      onClose={closeSheet}
-      keyboardManaged
-    >
+    <ChatSheet visible={visible} title="Your shopping list" onClose={closeSheet} keyboardManaged>
       <KeyboardSheetBody
         ref={form}
         fields={fields}
         footer={
-          <View>
-            <InlineError text={error} />
-            <OrderButton label={order?.items.length ? 'Send updated items' : 'Send to host'} onPress={submit} disabled={!valid.length} loading={busy} />
+          <View style={{ gap: SP.xs }}>
+            <InlineError text={error} onRetry={() => void retry()} />
+            <OrderButton
+              label={valid.length ? `Send list (${valid.length} item${valid.length === 1 ? '' : 's'})` : 'Send list'}
+              icon="send"
+              onPress={() => void submit()}
+              disabled={!valid.length}
+              loading={busy}
+              hint={`Sends your list to ${partnerName}`}
+            />
           </View>
         }
       >
         {!!order?.rejectReason && (
           <View style={[styles.notice, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>
-            <Text style={[styles.small, { color: colors.textSecondary }]}>Your last quote was rejected: {order.rejectReason}</Text>
+            <Text style={[styles.small, { color: colors.textSecondary }]}>Your last quote was declined: {order.rejectReason}</Text>
           </View>
         )}
-        <Text style={[styles.small, { color: colors.textMuted }]}>{partnerName} will reply with a price for each item.</Text>
+        <View style={styles.countRow}>
+          <Text style={[styles.small, { color: colors.textMuted, flex: 1 }]}>{partnerName} will reply with a price for each item.</Text>
+          <Text style={[styles.count, TABULAR, { color: colors.textSecondary }]} accessibilityLiveRegion="polite">
+            {valid.length} item{valid.length === 1 ? '' : 's'} · {units} in total
+          </Text>
+        </View>
+
         {rows.map((r, i) => (
           <View key={r.key} style={[styles.row, { borderColor: colors.surfaceBorder, backgroundColor: colors.background }]}>
-            <View style={styles.line}>
-              <FormInput
-                fieldId={`n:${r.key}`}
-                value={r.name}
-                onChangeText={(v) => set(r.key, { name: v })}
-                placeholder={`Item ${i + 1}`}
-                placeholderTextColor={colors.textMuted}
-                maxLength={ORDER_LIMITS.maxItemName}
-                style={[styles.name, { color: colors.textPrimary }]}
-              />
-              <View style={styles.stepper}>
-                <TouchableOpacity onPress={() => set(r.key, { qty: Math.max(1, r.qty - 1) })} style={styles.stepBtn} accessibilityLabel="Less">
-                  <Ionicons name="remove" size={18} color={colors.textPrimary} />
-                </TouchableOpacity>
-                <Text style={[styles.qty, { color: colors.textPrimary }]}>{r.qty}</Text>
-                <TouchableOpacity onPress={() => set(r.key, { qty: Math.min(ORDER_LIMITS.maxQty, r.qty + 1) })} style={styles.stepBtn} accessibilityLabel="More">
-                  <Ionicons name="add" size={18} color={colors.textPrimary} />
-                </TouchableOpacity>
-              </View>
-              {rows.length > 1 && (
-                <TouchableOpacity onPress={() => setRows((x) => x.filter((y) => y.key !== r.key))} style={styles.stepBtn} accessibilityLabel="Remove item">
-                  <Ionicons name="close" size={18} color={colors.textMuted} />
-                </TouchableOpacity>
-              )}
-            </View>
             <FormInput
-              fieldId={`t:${r.key}`}
-              value={r.note}
-              onChangeText={(v) => set(r.key, { note: v })}
-              placeholder="Note (optional): brand, size, ripeness"
+              fieldId={`n:${r.key}`}
+              value={r.name}
+              onChangeText={(v) => set(r.key, { name: v })}
+              placeholder={`Item ${i + 1}`}
               placeholderTextColor={colors.textMuted}
-              maxLength={ORDER_LIMITS.maxNote}
-              style={[styles.note, { color: colors.textSecondary, borderTopColor: colors.surfaceBorder }]}
+              maxLength={ORDER_LIMITS.maxItemName}
+              accessibilityLabel={`Item ${i + 1} name`}
+              style={[styles.name, { color: colors.textPrimary }]}
             />
+            <View style={styles.stepper}>
+              <TouchableOpacity onPress={() => set(r.key, { qty: Math.max(1, r.qty - 1) })} disabled={r.qty <= 1} style={styles.stepBtn} accessibilityRole="button" accessibilityLabel={`Less ${r.name || `item ${i + 1}`}`}>
+                <Ionicons name="remove" size={20} color={r.qty <= 1 ? colors.textMuted : colors.textPrimary} />
+              </TouchableOpacity>
+              <Text style={[styles.qty, TABULAR, { color: colors.textPrimary }]} accessibilityLabel={`Quantity ${r.qty}`}>
+                {r.qty}
+              </Text>
+              <TouchableOpacity onPress={() => set(r.key, { qty: Math.min(ORDER_LIMITS.maxQty, r.qty + 1) })} style={styles.stepBtn} accessibilityRole="button" accessibilityLabel={`More ${r.name || `item ${i + 1}`}`}>
+                <Ionicons name="add" size={20} color={colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity onPress={() => remove(r.key)} style={styles.stepBtn} accessibilityRole="button" accessibilityLabel={`Delete ${r.name || `item ${i + 1}`}`}>
+              <Ionicons name="trash-outline" size={20} color={colors.status.declined} />
+            </TouchableOpacity>
           </View>
         ))}
+
         {rows.length < ORDER_LIMITS.maxItems && (
           <TouchableOpacity
             onPress={() => {
@@ -114,11 +121,26 @@ export const ItemsRequestSheet: React.FC<{ visible: boolean }> = ({ visible }) =
               form.current?.focus(`n:${nb.key}`);
               form.current?.scrollToEnd();
             }}
-            style={styles.add} accessibilityRole="button">
+            style={[styles.add, { borderColor: colors.sageBorder }]}
+            accessibilityRole="button"
+            accessibilityLabel="Add item"
+          >
             <Ionicons name="add-circle-outline" size={20} color={colors.accentText} />
-            <Text style={[styles.addText, { color: colors.accentText }]}>Add another item</Text>
+            <Text style={[styles.addText, { color: colors.accentText }]}>Add item</Text>
           </TouchableOpacity>
         )}
+
+        <FormInput
+          fieldId="note"
+          value={note}
+          onChangeText={setNote}
+          placeholder="Note for the host (optional): brand, size, deliver after 6"
+          placeholderTextColor={colors.textMuted}
+          maxLength={ORDER_LIMITS.maxNote}
+          multiline
+          accessibilityLabel="Note for the host, optional"
+          style={[styles.noteInput, { color: colors.textPrimary, borderColor: colors.surfaceBorder, backgroundColor: colors.background }]}
+        />
       </KeyboardSheetBody>
     </ChatSheet>
   );
@@ -127,13 +149,14 @@ export const ItemsRequestSheet: React.FC<{ visible: boolean }> = ({ visible }) =
 const styles = StyleSheet.create({
   small: { fontSize: 12, lineHeight: 17 },
   notice: { borderWidth: 1, borderRadius: R.card, padding: SP.md },
-  row: { borderWidth: 1, borderRadius: R.card, overflow: 'hidden' },
-  line: { flexDirection: 'row', alignItems: 'center', paddingLeft: SP.md, minHeight: MIN_TOUCH },
-  name: { flex: 1, fontSize: 15, paddingVertical: SP.sm },
+  countRow: { flexDirection: 'row', alignItems: 'center', gap: SP.sm },
+  count: { fontSize: 12, fontWeight: '700' },
+  row: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: R.card, paddingLeft: SP.md, minHeight: MIN_TOUCH + SP.xs },
+  name: { flex: 1, fontSize: 15, minHeight: MIN_TOUCH, paddingVertical: SP.sm },
   stepper: { flexDirection: 'row', alignItems: 'center' },
-  stepBtn: { width: 36, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
-  qty: { minWidth: 22, textAlign: 'center', fontSize: 15, fontWeight: '700' },
-  note: { fontSize: 13, paddingHorizontal: SP.md, paddingVertical: SP.sm, borderTopWidth: StyleSheet.hairlineWidth },
-  add: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: MIN_TOUCH },
-  addText: { fontSize: 14, fontWeight: '600' },
+  stepBtn: { width: MIN_TOUCH, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
+  qty: { minWidth: 24, textAlign: 'center', fontSize: 15, fontWeight: '700' },
+  add: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SP.sm, minHeight: MIN_TOUCH, borderWidth: 1.5, borderStyle: 'dashed', borderRadius: R.card },
+  addText: { fontSize: 14, fontWeight: '700' },
+  noteInput: { minHeight: 64, borderWidth: 1, borderRadius: R.card, padding: SP.md, fontSize: 14, textAlignVertical: 'top' },
 });

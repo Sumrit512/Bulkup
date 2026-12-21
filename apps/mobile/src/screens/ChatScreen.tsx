@@ -327,7 +327,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ pairRequest, onBack }) =
           onPress={() => setCartOpen(true)}
           compact={keyboardOpen || emojiOpen}
         />
-        <OrderBar hideEntry={isCompleted} />
+        <OrderBar hideEntry={isCompleted} compact={keyboardOpen || emojiOpen} />
 
         <View style={styles.flex}>
           {chat.loading ? (

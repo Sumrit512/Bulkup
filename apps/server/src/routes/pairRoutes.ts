@@ -31,7 +31,7 @@ router.post(
       }
 
       const targetPing = await PingService.getById(String(pingId));
-      if (!targetPing || targetPing.status !== 'active') {
+      if (!targetPing || targetPing.status !== 'active' || (targetPing.searchExpiresAt && new Date(targetPing.searchExpiresAt) <= new Date())) {
         return res.status(404).json({
           error: 'PING_UNAVAILABLE',
           message: 'This cart ping is no longer active.',

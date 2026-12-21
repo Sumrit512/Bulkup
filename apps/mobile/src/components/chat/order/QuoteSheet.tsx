@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { buildOrderQuote } from '@bulkup/shared';
+import { Ionicons } from '@expo/vector-icons';
+import { buildOrderQuote, computeGuestShare, isShareOverrideFar } from '@bulkup/shared';
 import { useTheme } from '../../../context/ThemeContext';
-import { R, SP } from '../../../theme/spacing';
+import { MIN_TOUCH, R, SP } from '../../../theme/spacing';
 import { ChatSheet } from '../ChatSheet';
 import { formatINR } from '../utils';
 import { useOrderCtx } from './OrderContext';
-import { InlineError, OrderButton } from './OrderUi';
-import { QuoteAnswer, QuoteBody } from './QuoteCard';
+import { EmptyNote, InlineError, Money, MoneyRow, OrderButton, Rule, TABULAR, WaitingRow, useAct } from './OrderUi';
+import { QuoteAnswer, QuoteReceipt } from './QuoteCard';
 import { FormInput, KeyboardSheetBody } from './KeyboardSheetBody';
 import { OrderFormPage } from './OrderFormPage';
 
@@ -21,38 +22,42 @@ const Field: React.FC<{ id: string; label: string; value: string; onChange: (v: 
         <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
         {!!hint && <Text style={[styles.hint, { color: colors.textMuted }]}>{hint}</Text>}
       </View>
-      <FormInput
-        fieldId={id}
-        value={value}
-        onChangeText={(v) => onChange(v.replace(/[^0-9.]/g, ''))}
-        keyboardType="decimal-pad"
-        placeholder="0"
-        placeholderTextColor={colors.textMuted}
-        style={[styles.input, { color: colors.textPrimary, borderColor: colors.surfaceBorder, backgroundColor: colors.background }]}
-      />
+      <View style={[styles.inputWrap, { borderColor: colors.surfaceBorder, backgroundColor: colors.background }]}>
+        <Text style={[styles.rupee, { color: colors.textMuted }]}>₹</Text>
+        <FormInput
+          fieldId={id}
+          value={value}
+          onChangeText={(v) => onChange(v.replace(/[^0-9.]/g, ''))}
+          keyboardType="decimal-pad"
+          placeholder="0"
+          placeholderTextColor={colors.textMuted}
+          accessibilityLabel={label}
+          style={[styles.input, TABULAR, { color: colors.textPrimary }]}
+        />
+      </View>
     </View>
   );
 };
 
 /**
- * Host: price every item, add the fees, see the guest's automatic share (and edit it).
- * Guest: read the quote and accept or reject it.
+ * Host: price every item, add the fees and the host's own subtotal, see the live split (and optionally override it).
+ * Guest: read the quote as a receipt and accept or decline it.
  */
 export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
   const { colors } = useTheme();
-  const { order, view, myId, partnerName, actions, closeSheet, busy } = useOrderCtx();
+  const { order, view, myId, partnerName, loaded, actions, closeSheet } = useOrderCtx();
   const isHost = !!order && order.hostUserId === myId;
   const [prices, setPrices] = useState<string[]>([]);
   const [delivery, setDelivery] = useState('');
   const [platform, setPlatform] = useState('');
   const [hostItems, setHostItems] = useState('');
   const [share, setShare] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run, retry, clear } = useAct();
   const fields = [...(order?.items || []).map((_, i) => `p${i}`), 'delivery', 'platform', 'hostItems', 'share'];
 
   useEffect(() => {
     if (!visible || !order) return;
-    setError(null);
+    clear();
     const q = order.quote;
     setPrices(order.items.map((_, i) => (q?.lines[i] ? String(q.lines[i].unitPrice) : '')));
     setDelivery(q ? String(q.deliveryFee) : '');
@@ -83,15 +88,17 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
     return (
       <ChatSheet visible={visible} title="Quote from the host" onClose={closeSheet} keyboardManaged>
         <KeyboardSheetBody gap={SP.md}>
-          {order.quote && order.status === 'QUOTED' ? (
+          {!loaded ? (
+            <WaitingRow text="Loading quote" />
+          ) : order.quote && order.status === 'QUOTED' ? (
             <>
-              <QuoteBody quote={order.quote} guestName="You" />
+              <QuoteReceipt quote={order.quote} guestName="You" />
               <QuoteAnswer onDone={closeSheet} />
             </>
+          ) : order.status === 'ITEMS_REQUESTED' ? (
+            <WaitingRow text={`Waiting for ${partnerName} to send a quote`} />
           ) : (
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>
-              {order.status === 'ITEMS_REQUESTED' ? `Waiting for ${partnerName} to send a quote.` : 'There is no open quote.'}
-            </Text>
+            <EmptyNote text="There is no open quote." />
           )}
         </KeyboardSheetBody>
       </ChatSheet>
@@ -99,19 +106,25 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
   }
 
   // ----- host: build the quote -----
-  const send = async () => {
-    if (!built.ok) return setError(built.error);
-    setError(null);
-    const err = await actions.sendQuote({
-      unitPrices: input.unitPrices,
-      deliveryFee: input.deliveryFee,
-      platformFee: input.platformFee,
-      hostItemsTotal: input.hostItemsTotal,
-      ...(input.guestShare !== undefined ? { guestShare: input.guestShare } : {}),
+  const send = () =>
+    run(async () => {
+      if (!built.ok) return built.error;
+      const err = await actions.sendQuote({
+        unitPrices: input.unitPrices,
+        deliveryFee: input.deliveryFee,
+        platformFee: input.platformFee,
+        hostItemsTotal: input.hostItemsTotal,
+        ...(input.guestShare !== undefined ? { guestShare: input.guestShare } : {}),
+      });
+      if (!err) closeSheet();
+      return err;
     });
-    if (err) setError(err);
-    else closeSheet();
-  };
+
+  // Same function as the quote card, the QR and the payout.
+  const guestItems = built.ok ? Math.round(built.quote.lines.reduce((n, l) => n + l.lineTotal, 0) * 100) / 100 : 0;
+  const split = built.ok ? computeGuestShare(guestItems, built.quote.hostItemsTotal, built.quote.deliveryFee, built.quote.platformFee) : null;
+  const far = built.ok && built.quote.edited && isShareOverrideFar(built.quote.suggestedGuestShare, built.quote.guestShare);
+  const delta = built.ok ? built.quote.guestShare - built.quote.suggestedGuestShare : 0;
 
   return (
     // Long form: a full-screen page (title bar, scrolling body, pinned button) instead of a bottom sheet.
@@ -122,41 +135,76 @@ export const QuoteSheet: React.FC<{ visible: boolean }> = ({ visible }) => {
       fields={fields}
       footer={
         <View>
-          <InlineError text={error} />
-          <OrderButton label="Send quote" onPress={send} disabled={!built.ok} loading={busy} />
+          <InlineError text={error} onRetry={() => void retry()} />
+          <OrderButton label="Send quote" onPress={() => void send()} disabled={!built.ok} loading={busy} />
         </View>
       }
     >
-        <Text style={[styles.section, { color: colors.textMuted }]}>PRICE PER ITEM</Text>
-        {order.items.map((it, i) => (
-          <Field
-            key={`${it.name}-${i}`}
-            id={`p${i}`}
-           
-            label={`${it.qty}× ${it.name}`}
-            hint={it.note}
-            value={prices[i] ?? ''}
-            onChange={(v) => setPrices((p) => p.map((x, j) => (j === i ? v : x)))}
-          />
-        ))}
-        <Text style={[styles.section, { color: colors.textMuted }]}>FEES</Text>
-        <Field id="delivery" label="Delivery fee" value={delivery} onChange={setDelivery} />
-        <Field id="platform" label="Platform fee" value={platform} onChange={setPlatform} />
-        <Field id="hostItems" label="Your own items" hint="Used to split the fees fairly" value={hostItems} onChange={setHostItems} />
-        <View style={[styles.summary, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]}>
-          {built.ok ? (
-            <>
-              <Text style={[styles.hint, { color: colors.textMuted }]}>Order total {formatINR(built.quote.total)}</Text>
-              <Text style={[styles.big, { color: colors.textPrimary }]}>
-                {partnerName} pays {formatINR(built.quote.guestShare)}
-              </Text>
-              <Text style={[styles.hint, { color: colors.textMuted }]}>Suggested {formatINR(built.quote.suggestedGuestShare)}: their items plus a share of the fees in proportion.</Text>
-            </>
-          ) : (
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>{built.error}</Text>
-          )}
+      <Text style={[styles.section, { color: colors.textMuted }]}>PRICE PER ITEM</Text>
+      {order.items.map((it, i) => (
+        <Field
+          key={`${it.name}-${i}`}
+          id={`p${i}`}
+          label={`${it.qty}× ${it.name}`}
+          hint={it.note}
+          value={prices[i] ?? ''}
+          onChange={(v) => setPrices((p) => p.map((x, j) => (j === i ? v : x)))}
+        />
+      ))}
+      <Text style={[styles.section, { color: colors.textMuted }]}>FEES</Text>
+      <Field id="delivery" label="Delivery fee" value={delivery} onChange={setDelivery} />
+      <Field id="platform" label="Platform fee" value={platform} onChange={setPlatform} />
+      <Text style={[styles.section, { color: colors.textMuted }]}>HOW TO SPLIT THE FEES</Text>
+      <Field
+        id="hostItems"
+        label="Host's own items subtotal"
+        hint="What you are buying for yourself in this order. We use it to split the fees fairly: whoever buys more pays more of them."
+        value={hostItems}
+        onChange={setHostItems}
+      />
+
+      {/* live preview */}
+      <View style={[styles.summary, { backgroundColor: colors.sageSurface, borderColor: colors.sageBorder }]} accessibilityLiveRegion="polite">
+        <Text style={[styles.section, { color: colors.textSecondary, marginTop: 0 }]}>PREVIEW</Text>
+        {built.ok && split ? (
+          <>
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>{partnerName} pays</Text>
+            <Money value={built.quote.guestShare} style={styles.big} />
+            <MoneyRow label={`${partnerName}'s items`} value={guestItems} />
+            <MoneyRow label="Your items" value={built.quote.hostItemsTotal} />
+            <MoneyRow label="Delivery + platform fees" value={split.fees} />
+            <Rule />
+            <MoneyRow label="Order total" value={built.quote.total} />
+            <MoneyRow label={`${partnerName} pays`} value={built.quote.guestShare} bold />
+            <MoneyRow label="You pay" value={built.quote.hostShare} bold />
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>
+              Suggested {formatINR(built.quote.suggestedGuestShare)} = their items + fees × {formatINR(guestItems)} ÷ {formatINR(guestItems + built.quote.hostItemsTotal)}. Whole rupees, so the two shares always add up to the total.
+            </Text>
+          </>
+        ) : (
+          <View style={styles.errorRow}>
+            <Ionicons name="information-circle-outline" size={18} color={colors.textMuted} />
+            <Text style={[styles.hint, { color: colors.textSecondary, flex: 1 }]}>{built.ok ? '' : built.error}</Text>
+          </View>
+        )}
+      </View>
+
+      <Text style={[styles.section, { color: colors.textMuted }]}>OPTIONAL</Text>
+      <Field
+        id="share"
+        label={`Change ${partnerName}'s share`}
+        hint={built.ok ? `Leave empty to use the suggestion of ${formatINR(built.quote.suggestedGuestShare)}` : 'Leave empty to use the suggestion'}
+        value={share}
+        onChange={setShare}
+      />
+      {far && (
+        <View style={[styles.warn, { borderColor: colors.status.pending, backgroundColor: colors.background }]} accessibilityRole="alert">
+          <Ionicons name="warning-outline" size={18} color={colors.status.pending} />
+          <Text style={[styles.hint, { color: colors.textSecondary, flex: 1 }]}>
+            That is {formatINR(Math.abs(delta))} {delta > 0 ? 'more' : 'less'} than the suggested {formatINR(built.ok ? built.quote.suggestedGuestShare : 0)}. {partnerName} will see that you changed it.
+          </Text>
         </View>
-        <Field id="share" label={`Change ${partnerName}'s share`} hint="Leave empty to use the suggestion" value={share} onChange={setShare} />
+      )}
     </OrderFormPage>
   );
 };
@@ -166,7 +214,11 @@ const styles = StyleSheet.create({
   field: { flexDirection: 'row', alignItems: 'center', gap: SP.md, minHeight: 48 },
   label: { fontSize: 14, fontWeight: '600' },
   hint: { fontSize: 12, lineHeight: 17 },
-  input: { width: 104, minHeight: 44, borderWidth: 1, borderRadius: R.card, paddingHorizontal: SP.md, fontSize: 15, textAlign: 'right' },
-  summary: { borderWidth: 1, borderRadius: R.lg, padding: SP.md, gap: 2, marginVertical: SP.sm },
-  big: { fontSize: 20, fontWeight: '800' },
+  inputWrap: { flexDirection: 'row', alignItems: 'center', width: 116, minHeight: MIN_TOUCH, borderWidth: 1, borderRadius: R.card, paddingHorizontal: SP.md },
+  rupee: { fontSize: 15 },
+  input: { flex: 1, minHeight: MIN_TOUCH, fontSize: 15, textAlign: 'right' },
+  summary: { borderWidth: 1, borderRadius: R.lg, padding: SP.md, gap: SP.xs, marginVertical: SP.sm },
+  big: { fontSize: 32, fontWeight: '800' },
+  errorRow: { flexDirection: 'row', alignItems: 'center', gap: SP.sm },
+  warn: { flexDirection: 'row', alignItems: 'center', gap: SP.sm, borderWidth: 1, borderRadius: R.card, padding: SP.md },
 });

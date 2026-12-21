@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { ProfileStatsService } from './profileStatsService';
 import {
   MessagePayload,
   NO_GUARANTEE_NOTICE,
@@ -10,10 +11,14 @@ import {
   OrderItem,
   OrderMessageType,
   OrderMode,
+  OrderOffer,
   OrderStatus,
   OrderView,
   PairRequest,
+  ORDER_SWITCHABLE,
+  activeOffer,
   buildOrderQuote,
+  canOfferGuarantee,
   defaultOrderHostId,
 } from '@bulkup/shared';
 import { isMongoConnected } from '../config/db';
@@ -57,7 +62,6 @@ const fail = (error: string, code = 400): Out => ({ ok: false, error, code });
 const same = (extra?: Record<string, unknown>): Out => ({ ok: true, changed: false, extra });
 const done = (extra?: Record<string, unknown>): Out => ({ ok: true, changed: true, extra });
 const inr = (n: number) => `₹${Number((Math.round(n * 100) / 100).toFixed(2))}`;
-const modeName = (m: OrderMode) => (m === 'WITH_APP' ? 'With app' : 'Without app');
 
 const ACCEPTED_OR_LATER: OrderStatus[] = ['ACCEPTED', 'PAID', 'ORDER_PLACED', 'HOST_RECEIVED', 'GUEST_RECEIVED', 'RELEASED'];
 const PLACED_OR_LATER: OrderStatus[] = ['ORDER_PLACED', 'HOST_RECEIVED', 'GUEST_RECEIVED', 'RELEASED'];
@@ -71,6 +75,7 @@ function cfg(name: string, fallback: number): number {
 export const orderConfig = () => ({
   orderPlaceDeadlineMin: cfg('ORDER_PLACE_DEADLINE_MIN', ORDER_DEFAULTS.orderPlaceDeadlineMin),
   autoReleaseHours: cfg('AUTO_RELEASE_HOURS', ORDER_DEFAULTS.autoReleaseHours),
+  offerExpiryMin: cfg('OFFER_EXPIRY_MIN', ORDER_DEFAULTS.offerExpiryMin),
   sweepSeconds: cfg('ORDER_SWEEP_SEC', 60),
 });
 export const devSimulateEnabled = () => process.env.NODE_ENV !== 'production';
@@ -194,6 +199,8 @@ interface Ctx {
   log(type: string, note?: string): void;
   /** Run once the new state is saved (pushes): never twice on a retried transition. */
   after(fn: () => Promise<void>): void;
+  /** The pending offer expired during this call (it was cleared before the action ran). */
+  expiredOffer: OrderOffer | null;
   post(kind: Kind, senderId: string, text: string, payload: Record<string, unknown>, notifyId?: string | null): Promise<void>;
   patch(kind: Kind, patch: Record<string, unknown>): Promise<void>;
 }
@@ -216,11 +223,10 @@ export class OrderService {
     };
   }
 
-  /** While the mode vote is open each person only sees their own choice. */
-  static shapeFor(order: Order, userId: string): Order {
-    if (order.status !== 'MODE_PENDING') return order;
-    const own = order.modeChoices[userId];
-    return { ...order, modeChoices: own ? { [userId]: own } : {} };
+  /** What this person may see. An offer nobody answered in time already counts as gone, even before the timer clears it. */
+  static shapeFor(order: Order, _userId: string): Order {
+    if (order.offer && !activeOffer(order)) return { ...order, offer: null };
+    return order;
   }
 
   private static async cartSubtotal(pairId: string, userId: string): Promise<number> {
@@ -291,7 +297,7 @@ export class OrderService {
   private static async act(
     pairId: string,
     actor: Actor,
-    opts: { create?: 'default' | 'blank'; allowClosedPool?: boolean },
+    opts: { create?: 'default' | 'blank'; allowClosedPool?: boolean; now?: Date },
     fn: (c: Ctx) => Promise<Out>
   ): Promise<ActResult> {
     if (typeof pairId !== 'string' || !pairId) return { ok: false, error: 'Order not found', code: 404 };
@@ -346,7 +352,7 @@ export class OrderService {
         const working: Order = structuredClone(o);
         const afterSave: Array<() => Promise<void>> = [];
         const postCount: Record<string, number> = {};
-        const now = new Date();
+        const now = opts.now ?? new Date();
         const actorId = actor === 'system' ? 'system' : actor.id;
         const names: Record<string, string> = {
           [pair.requesterId]: pair.requesterName || 'Neighbor',
@@ -377,6 +383,7 @@ export class OrderService {
           after(fn) {
             afterSave.push(fn);
           },
+          expiredOffer: null,
           async post(kind, senderId, text, payload, notifyId) {
             const res = await ChatService.send(
               pair.id,
@@ -409,9 +416,17 @@ export class OrderService {
           },
         };
 
+        // An offer nobody answered in time goes back to "no offer" before anything else runs.
+        const expired = !isNew && (await OrderService.expireStale(ctx));
         const out = await fn(ctx);
-        if (!out.ok) return out as ActResult;
-        if (!out.changed) return { ok: true, changed: false, order: working, extra: out.extra };
+        if (!out.ok || !out.changed) {
+          // Keep the expiry even when the action itself changed nothing (a failed or repeated call).
+          if (expired && (await saveOrder(working, false))) {
+            for (const f of afterSave) void f().catch((e) => console.warn('[Order] after-save step failed:', e?.message || e));
+            if (out.ok) return { ok: true, changed: true, order: { ...working, version: working.version + 1 }, extra: out.extra };
+          }
+          return out.ok ? { ok: true, changed: false, order: working, extra: out.extra } : (out as ActResult);
+        }
         if (await saveOrder(working, isNew)) {
           for (const fn of afterSave) void fn().catch((e) => console.warn('[Order] after-save step failed:', e?.message || e));
           return { ok: true, changed: true, order: { ...working, version: working.version + 1 }, extra: out.extra };
@@ -489,67 +504,198 @@ export class OrderService {
     const o = c.o;
     o.hostUserId = hostUserId;
     o.guestUserId = c.otherOf(hostUserId);
-    c.setStatus('MODE_PENDING', 'host_locked', hostUserId);
+    // The chat is never blocked: until somebody offers the guarantee and the other accepts, this is a chat-only order.
+    o.mode = 'WITHOUT_APP';
+    o.offer = null;
+    c.setStatus('WITHOUT_APP', 'host_locked', hostUserId);
     await c.patch('host', { hostUserId, state: 'accepted' });
     await c.post(
       'mode',
       c.actorId === 'system' ? o.participants[0] : c.actorId,
-      `🧾 ${c.nameOf(hostUserId)} is the host. Choose how to order: With app (guaranteed) or Without app.`,
-      { choices: {}, chosenBy: [], result: null },
+      `🧾 ${c.nameOf(hostUserId)} is hosting. You can keep chatting. Either of you can offer the CartPool guarantee.`,
+      { kind: 'offer', state: 'idle', offeredBy: null, expiresAt: null },
       c.otherOf(c.actorId)
     );
     return done();
   }
 
-  // ---------- step 2: mode ----------
+  // ---------- step 2: order type (guarantee is an offer) ----------
 
-  static async chooseMode(pairId: string, user: { id: string; name: string }, mode: unknown): Promise<ActResult> {
+  /** Clears an offer nobody answered in time. Returns true when it did. */
+  private static async expireStale(c: Ctx): Promise<boolean> {
+    const o = c.o;
+    if (!o.offer || activeOffer(o, c.now)) return false;
+    const gone = o.offer;
+    o.offer = null;
+    c.expiredOffer = gone;
+    c.log('offer_expired', `${gone.kind} by ${gone.by}`);
+    await c.patch('mode', { state: 'expired' });
+    return true;
+  }
+
+  /** Close a pending offer without an answer (the order moved on). */
+  private static async dropOffer(c: Ctx, state: 'superseded' | 'expired' = 'superseded'): Promise<void> {
+    if (!c.o.offer) return;
+    c.o.offer = null;
+    await c.patch('mode', { state });
+  }
+
+  /** Post a new offer card (the old one, if any, becomes history) and remember the offer. */
+  private static async openOffer(c: Ctx, kind: OrderOffer['kind'], text: string): Promise<Out> {
+    const o = c.o;
+    const expiresAt = new Date(c.now.getTime() + orderConfig().offerExpiryMin * 60_000);
+    await c.patch('mode', { state: 'superseded' });
+    o.offer = { kind, by: c.actorId, at: c.now, expiresAt };
+    c.log(kind === 'guarantee' ? 'offer_sent' : 'switch_proposed');
+    await c.post(
+      'mode',
+      c.actorId,
+      text,
+      { kind: kind === 'guarantee' ? 'offer' : 'switch', state: 'pending', offeredBy: c.actorId, expiresAt },
+      c.otherOf(c.actorId)
+    );
+    return done();
+  }
+
+  /** Either person can offer the guarantee once the host is locked. The other person accepts or declines. */
+  static async offerGuarantee(pairId: string, user: { id: string; name: string }): Promise<ActResult> {
     return this.act(pairId, user, {}, async (c) => {
       const o = c.o;
-      if (mode !== 'WITH_APP' && mode !== 'WITHOUT_APP') return fail('Choose With app or Without app');
-      if (o.status === 'HOST_PENDING') return fail('Choose the host first', 409);
-      if (o.status !== 'MODE_PENDING') return o.modeChoices[user.id] === mode ? same() : fail('The order type is already decided', 409);
-      if (o.modeChoices[user.id] === mode) return same();
-      o.modeChoices[user.id] = mode;
-      c.log('mode_chosen', mode);
-
-      const [a, b] = o.participants;
-      const ca = o.modeChoices[a];
-      const cb = o.modeChoices[b];
-      if (!ca || !cb) {
-        await c.patch('mode', { chosenBy: Object.keys(o.modeChoices) });
-        return done();
+      const bad = OrderService.ensureHost(c);
+      if (bad) return bad;
+      if (o.mode === 'WITH_APP') return same();
+      if (o.guaranteeStarted) return fail('The guaranteed flow was already started for this order', 409);
+      if (!canOfferGuarantee(o)) return fail('A guarantee cannot be offered right now', 409);
+      if (o.offer) {
+        if (o.offer.by === user.id) return same();
+        // The other person offered at the same time: that is agreement.
+        return OrderService.startGuarantee(c);
       }
+      return OrderService.openOffer(c, 'guarantee', `🧾 ${user.name || 'Neighbor'} offered the CartPool guarantee: payment is held safely until you both receive your items. Accept or decline.`);
+    });
+  }
 
-      const agree = ca === cb;
-      const result: OrderMode = agree && ca === 'WITH_APP' ? 'WITH_APP' : 'WITHOUT_APP';
-      o.mode = result;
-      const reason = agree
-        ? null
-        : `You chose differently (${c.nameOf(a)}: ${modeName(ca)}, ${c.nameOf(b)}: ${modeName(cb)}), so we switched to Without app.`;
-      o.modeNote = reason;
-      await c.patch('mode', { choices: { ...o.modeChoices }, chosenBy: [a, b], result, reason });
-      if (result === 'WITH_APP') {
-        c.setStatus('ITEMS_REQUESTED', 'mode_with_app');
-        await c.post(
-          'status',
-          user.id,
-          `🧾 Guaranteed order started. ${c.nameOf(o.guestUserId!)} sends the items, then ${c.nameOf(o.hostUserId!)} replies with a quote.`,
-          { status: 'ITEMS_REQUESTED', text: `Guaranteed order started. ${c.nameOf(o.guestUserId!)}, send your items.` },
-          c.otherOf(user.id)
+  /** After the guaranteed flow started, going back to chat only needs both people: one proposes, the other accepts. */
+  static async proposeSwitch(pairId: string, user: { id: string; name: string }): Promise<ActResult> {
+    return this.act(pairId, user, {}, async (c) => {
+      const o = c.o;
+      const bad = OrderService.ensureHost(c);
+      if (bad) return bad;
+      if (o.mode === 'WITHOUT_APP' && o.guaranteeStarted && o.status === 'WITHOUT_APP') return same();
+      if (o.status === 'DISPUTED') return fail('A problem was reported. Everything is frozen until it is resolved.', 409);
+      if (!ORDER_SWITCHABLE.includes(o.status)) {
+        return fail(o.mode === 'WITH_APP' ? 'The order is already placed, so it can no longer switch to chat only' : 'This order is not in the guaranteed flow', 409);
+      }
+      if (o.offer) {
+        if (o.offer.kind !== 'switch') return fail('There is an open offer already', 409);
+        if (o.offer.by === user.id) return same();
+        return OrderService.switchToChatOnly(c);
+      }
+      return OrderService.openOffer(
+        c,
+        'switch',
+        `🧾 ${user.name || 'Neighbor'} proposed continuing as chat only.${o.status === 'PAID' ? ' Your payment will be refunded first.' : ''} Both of you need to agree.`
+      );
+    });
+  }
+
+  /** Accept the pending offer: the guarantee offer or the switch-back proposal. Only the person who did not send it. */
+  static async acceptOffer(pairId: string, user: { id: string; name: string }): Promise<ActResult> {
+    return this.act(pairId, user, {}, async (c) => {
+      const o = c.o;
+      const bad = OrderService.ensureHost(c);
+      if (bad) return bad;
+      const off = o.offer;
+      if (!off) {
+        if (c.expiredOffer) return fail('This offer expired. Ask them to send it again.', 409);
+        return o.mode === 'WITH_APP' || o.guaranteeStarted ? same() : fail('There is no offer to accept', 409);
+      }
+      if (off.by === user.id) return fail('The other person has to answer your offer', 403);
+      return off.kind === 'guarantee' ? OrderService.startGuarantee(c) : OrderService.switchToChatOnly(c);
+    });
+  }
+
+  /** Decline the pending offer. Nothing else changes: the chat stays as it is and the offer can be sent again. */
+  static async declineOffer(pairId: string, user: { id: string; name: string }): Promise<ActResult> {
+    return this.act(pairId, user, {}, async (c) => {
+      const o = c.o;
+      const bad = OrderService.ensureHost(c);
+      if (bad) return bad;
+      const off = o.offer;
+      if (!off) return same();
+      if (off.by === user.id) return fail('You sent this offer. The other person answers it.', 403);
+      o.offer = null;
+      c.log(off.kind === 'guarantee' ? 'offer_declined' : 'switch_declined');
+      await c.patch('mode', { state: 'declined' });
+      const who = c.nameOf(user.id);
+      c.after(async () => {
+        await PushService.notifyText(
+          off.by,
+          off.kind === 'guarantee' ? 'Guarantee offer declined' : 'Switch declined',
+          off.kind === 'guarantee' ? `${who} prefers chat only. You can still send a guarantee offer.` : `${who} wants to keep the guarantee.`,
+          c.pair.id
         );
-      } else {
-        c.setStatus('WITHOUT_APP', 'mode_without_app', reason || undefined);
-        const text = `${reason ? reason + ' ' : ''}${NO_GUARANTEE_NOTICE}`;
-        await c.post('status', user.id, `🧾 ${text}`, { status: 'WITHOUT_APP', text }, c.otherOf(user.id));
-      }
+      });
       return done();
     });
   }
 
+  private static async startGuarantee(c: Ctx): Promise<Out> {
+    const o = c.o;
+    if (!canOfferGuarantee(o)) return fail('A guarantee cannot be started right now', 409);
+    o.mode = 'WITH_APP';
+    o.guaranteeStarted = true;
+    o.offer = null;
+    o.modeNote = null;
+    c.setStatus('ITEMS_REQUESTED', 'mode_with_app');
+    await c.patch('mode', { state: 'accepted', result: 'WITH_APP' });
+    await c.post(
+      'status',
+      c.actorId,
+      `🧾 Guaranteed order started. ${c.nameOf(o.guestUserId!)} sends the items, then ${c.nameOf(o.hostUserId!)} replies with a quote.`,
+      { status: 'ITEMS_REQUESTED', text: `Guaranteed order started. ${c.nameOf(o.guestUserId!)}, send your items.` },
+      c.otherOf(c.actorId)
+    );
+    return done();
+  }
+
+  /** Both agreed. A held payment is refunded first; if that fails nothing changes. */
+  private static async switchToChatOnly(c: Ctx): Promise<Out> {
+    const o = c.o;
+    if (!ORDER_SWITCHABLE.includes(o.status)) return fail('The order is already placed, so it can no longer switch to chat only', 409);
+    let refunded = 0;
+    const hadCollect = o.payment?.status === 'PENDING';
+    if (o.status === 'PAID') {
+      const res = await getPaymentProvider().refund(o);
+      if (res.status !== 'OK') {
+        c.log('refund_failed', res.error || 'provider error');
+        return fail('Refund could not be processed, try again', 502);
+      }
+      refunded = o.payment!.amount;
+      o.payment = { ...(o.payment as NonNullable<Order['payment']>), status: 'REFUNDED', refundedAt: c.now };
+      o.deadlines.orderPlaceBy = null;
+    } else if (hadCollect) {
+      o.payment = null;
+    }
+    const was = o.status;
+    o.offer = null;
+    o.mode = 'WITHOUT_APP';
+    o.quote = null;
+    o.rejectReason = null;
+    c.setStatus('WITHOUT_APP', refunded ? 'switched_refund' : 'switched', refunded ? `refunded ${refunded}` : undefined);
+    await c.patch('mode', { state: 'accepted', result: 'WITHOUT_APP', refunded: refunded > 0 });
+    if (was === 'QUOTED' || was === 'ACCEPTED' || was === 'PAID') await c.patch('quote', { state: 'cancelled' });
+    await c.patch('items', { state: 'cancelled' });
+    if (refunded) await c.patch('payment', { state: 'refunded' });
+    else if (hadCollect) await c.patch('payment', { state: 'cancelled' });
+    const text = `You both agreed to continue as chat only.${refunded ? ` ${inr(refunded)} is refunded to ${c.nameOf(o.guestUserId!)}.` : ''} ${NO_GUARANTEE_NOTICE}`;
+    await c.post('status', c.actorId, `🧾 ${text}`, { status: 'WITHOUT_APP', text }, c.otherOf(c.actorId));
+    return done();
+  }
+
   // ---------- guaranteed flow ----------
 
-  static async sendItems(pairId: string, user: { id: string; name: string }, rawItems: unknown): Promise<ActResult> {
+  static async sendItems(pairId: string, user: { id: string; name: string }, rawItems: unknown, rawNote?: unknown): Promise<ActResult> {
     return this.act(pairId, user, {}, async (c) => {
       const o = c.o;
       const bad = OrderService.ensureHost(c);
@@ -559,9 +705,12 @@ export class OrderService {
       if (o.status !== 'ITEMS_REQUESTED') return fail('Items cannot be sent right now', 409);
       const v = sanitizeItems(rawItems);
       if (!v.ok) return fail(v.error);
-      if (JSON.stringify(v.items) === JSON.stringify(o.items)) return same();
+      const note = typeof rawNote === 'string' ? rawNote.trim() : '';
+      if (note.length > ORDER_LIMITS.maxNote) return fail('Note is too long');
+      if (JSON.stringify(v.items) === JSON.stringify(o.items) && note === (o.itemsNote || '')) return same();
       await c.patch('items', { state: 'superseded' });
       o.items = v.items;
+      o.itemsNote = note || null;
       o.itemsRound += 1;
       o.rejectReason = null;
       c.log('items_sent', `round ${o.itemsRound}`);
@@ -570,7 +719,7 @@ export class OrderService {
         'items',
         user.id,
         `🧾 ${user.name || 'Neighbor'} requested ${count} item${count === 1 ? '' : 's'}: ${v.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}`,
-        { items: v.items, round: o.itemsRound, state: 'sent' },
+        { items: v.items, note: note || null, round: o.itemsRound, state: 'sent' },
         o.hostUserId
       );
       return done();
@@ -759,6 +908,7 @@ export class OrderService {
       if (o.status !== 'PAID') return fail('The guest has not paid yet', 409);
       o.placedAt = c.now;
       o.deadlines.orderPlaceBy = null;
+      await OrderService.dropOffer(c);
       c.setStatus('ORDER_PLACED', 'order_placed');
       await c.post(
         'status',
@@ -813,6 +963,15 @@ export class OrderService {
     o.deadlines.autoReleaseAt = null;
     c.setStatus('RELEASED', 'released', why);
     await c.patch('payment', { state: 'released' });
+    // Profile counters (completed orders as host / guest). Runs after the save; a failure never blocks the release.
+    const releasedOrder = { hostUserId: o.hostUserId, guestUserId: o.guestUserId };
+    c.after(async () => {
+      try {
+        await ProfileStatsService.applyReleasedOrder(releasedOrder);
+      } catch (err: any) {
+        console.warn('[Order] profile stats update failed:', err?.message || err);
+      }
+    });
 
     // The final "Completed" card. One amount everywhere: it is the quote's guest share, the same number that was
     // shown on the quote, put in the QR and held.
@@ -861,6 +1020,7 @@ export class OrderService {
       if (!why || why.length > ORDER_LIMITS.maxReason) return fail('Describe the problem (up to 200 characters)');
       if (!ORDER_FUNDS_HELD.includes(o.status)) return fail('Nothing is held yet. Cancel the order instead.', 409);
       const from = o.status;
+      await OrderService.dropOffer(c);
       o.dispute = { by: user.id, reason: why, at: c.now, fromStatus: from };
       o.deadlines.orderPlaceBy = null;
       o.deadlines.autoReleaseAt = null;
@@ -884,6 +1044,7 @@ export class OrderService {
       if (BEFORE_PAYMENT.includes(o.status)) {
         const was = o.status;
         o.cancelReason = why || null;
+        await OrderService.dropOffer(c);
         c.setStatus('CANCELLED', 'cancelled', why || undefined);
         // Close the open cards so their buttons disappear.
         if (!o.hostUserId) await c.patch('host', { state: 'superseded' });
@@ -916,6 +1077,7 @@ export class OrderService {
     }
     o.payment = { ...(o.payment as NonNullable<Order['payment']>), status: 'REFUNDED', refundedAt: c.now };
     o.deadlines.orderPlaceBy = null;
+    await OrderService.dropOffer(c);
     o.cancelReason = why;
     c.setStatus('REFUNDED', byUserId ? 'cancelled_refund' : 'auto_refund', why);
     await c.patch('payment', { state: 'refunded' });
@@ -945,8 +1107,21 @@ export class OrderService {
    *  - both confirmed but the payout failed earlier -> retry the payout
    * DISPUTED orders are never touched.
    */
-  static async sweep(now: Date = new Date()): Promise<{ refunded: number; released: number }> {
-    const out = { refunded: 0, released: 0 };
+  static async sweep(now: Date = new Date()): Promise<{ refunded: number; released: number; offersExpired: number }> {
+    const out = { refunded: 0, released: 0, offersExpired: 0 };
+    // Offers nobody answered: the engine clears them at the start of every action, so an empty action is enough.
+    let withOffer: Order[];
+    if (isMongoConnected()) {
+      withOffer = (await OrderModel.find({ 'offer.expiresAt': { $lte: now } }).lean()).map(fromDoc);
+    } else {
+      withOffer = [...orderMemory.values()].filter((o) => !!o.offer);
+    }
+    for (const cand of withOffer) {
+      if (!cand.offer || new Date(cand.offer.expiresAt as any).getTime() > now.getTime()) continue;
+      const r = await this.act(cand.pairRequestId, 'system', { allowClosedPool: true, now }, async () => same());
+      if (r.ok && r.changed) out.offersExpired++;
+    }
+
     let candidates: Order[] = [];
     if (isMongoConnected()) {
       const docs = await OrderModel.find({ status: { $in: ['PAID', 'HOST_RECEIVED', 'GUEST_RECEIVED'] } }).lean();
@@ -959,7 +1134,7 @@ export class OrderService {
       const t = now.getTime();
       const pairId = cand.pairRequestId;
       if (cand.status === 'PAID' && at(cand.deadlines?.orderPlaceBy) <= t) {
-        const r = await this.act(pairId, 'system', { allowClosedPool: true }, async (c) => {
+        const r = await this.act(pairId, 'system', { allowClosedPool: true, now }, async (c) => {
           const o = c.o;
           const dl = at(o.deadlines.orderPlaceBy);
           if (o.status !== 'PAID' || !(dl <= t)) return same();
@@ -970,7 +1145,7 @@ export class OrderService {
         const bothDone = Boolean(cand.hostReceivedAt && cand.guestReceivedAt);
         const silentTooLong = cand.status === 'HOST_RECEIVED' && at(cand.deadlines?.autoReleaseAt) <= t;
         if (!bothDone && !silentTooLong) continue;
-        const r = await this.act(pairId, 'system', { allowClosedPool: true }, async (c) => {
+        const r = await this.act(pairId, 'system', { allowClosedPool: true, now }, async (c) => {
           const o = c.o;
           if (o.status !== 'HOST_RECEIVED' && o.status !== 'GUEST_RECEIVED') return same();
           const both = Boolean(o.hostReceivedAt && o.guestReceivedAt);

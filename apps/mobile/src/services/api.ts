@@ -25,6 +25,8 @@ import {
   OrderMode,
   OrderView,
   PendingOrderPrompt,
+  ReviewsPage,
+  REVIEWS_PAGE_SIZE,
 } from '@bulkup/shared';
 
 // Determine default host based on runtime platform & Expo host IP
@@ -415,6 +417,19 @@ export const api = {
     }
   },
 
+  /** Reviews of a user (or my own with 'me'), newest first. `cursor` comes from the previous page. */
+  async getReviews(userId: string | 'me', cursor?: string | null, limit = REVIEWS_PAGE_SIZE): Promise<ReviewsPage | null> {
+    try {
+      const q = `?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const path = userId === 'me' ? 'me/reviews' : `${userId}/reviews`;
+      const res = await fetch(`${API_BASE_URL}/api/users/${path}${q}`, { headers: authHeaders() });
+      const json = await parseJsonOrThrow<{ data: ReviewsPage }>(res);
+      return json.data;
+    } catch {
+      return null;
+    }
+  },
+
   async getMyStats(): Promise<UserStats | null> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/users/me/stats`, { headers: authHeaders() });
@@ -680,8 +695,11 @@ export const orderApi = {
   start: (pairId: string) => orderCall('POST', `${pairId}/start`),
   proposeHost: (pairId: string, hostUserId: string) => orderCall('POST', `${pairId}/host/propose`, { hostUserId }),
   acceptHost: (pairId: string) => orderCall('POST', `${pairId}/host/accept`),
-  chooseMode: (pairId: string, mode: OrderMode) => orderCall('POST', `${pairId}/mode`, { mode }),
-  sendItems: (pairId: string, items: OrderItem[]) => orderCall('POST', `${pairId}/items`, { items }),
+  offerGuarantee: (pairId: string) => orderCall('POST', `${pairId}/mode/offer`),
+  proposeSwitch: (pairId: string) => orderCall('POST', `${pairId}/mode/switch`),
+  acceptOffer: (pairId: string) => orderCall('POST', `${pairId}/mode/accept`),
+  declineOffer: (pairId: string) => orderCall('POST', `${pairId}/mode/decline`),
+  sendItems: (pairId: string, items: OrderItem[], note?: string) => orderCall('POST', `${pairId}/items`, { items, ...(note ? { note } : {}) }),
   sendQuote: (
     pairId: string,
     q: { unitPrices: number[]; deliveryFee: number; platformFee: number; hostItemsTotal?: number; guestShare?: number }

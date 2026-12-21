@@ -2,7 +2,7 @@ import React, { createContext, useContext } from 'react';
 import type { Order, OrderView } from '@bulkup/shared';
 import type { OrderActions } from '../../../hooks/useOrder';
 
-export type OrderSheetName = 'host' | 'mode' | 'items' | 'quote' | 'pay';
+export type OrderSheetName = 'items' | 'quote' | 'pay';
 
 export interface OrderCtx {
   /** False outside the provider (older screens): every order card then renders as plain text. */
@@ -14,6 +14,8 @@ export interface OrderCtx {
   view: OrderView | null;
   order: Order | null;
   busy: boolean;
+  /** The first fetch of the order finished (cards show a placeholder until then). */
+  loaded: boolean;
   actions: OrderActions;
   openSheet: (name: OrderSheetName) => void;
   closeSheet: () => void;
@@ -26,7 +28,10 @@ const noActions: OrderActions = {
   start: unavailable,
   proposeHost: unavailable,
   acceptHost: unavailable,
-  chooseMode: unavailable,
+  offerGuarantee: unavailable,
+  proposeSwitch: unavailable,
+  acceptOffer: unavailable,
+  declineOffer: unavailable,
   sendItems: unavailable,
   sendQuote: unavailable,
   acceptQuote: unavailable,
@@ -49,6 +54,7 @@ const Ctx = createContext<OrderCtx>({
   view: null,
   order: null,
   busy: false,
+  loaded: false,
   actions: noActions,
   openSheet: () => {},
   closeSheet: () => {},

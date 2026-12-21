@@ -2,7 +2,7 @@
  * Order flow test (in-memory mode only: it never connects to MongoDB, MONGODB_URI is never read).
  * Run from apps/server:  npx tsx scripts/order-test.ts
  *
- * Covers: host agreement, mode mismatch fallback, permissions, happy path to RELEASED,
+ * Covers: host agreement, guarantee offer (accept, decline, expire, re-offer), switching back (refund when PAID), computeGuestShare, permissions, happy path to RELEASED,
  * reject then resend, auto refund, auto release, dispute freeze, idempotency, cancel, payout retry,
  * live message:update, and the HTTP routes.
  */
@@ -21,6 +21,8 @@ import {
   Order,
   SOCKET_EVENTS as EV,
   buildOrderQuote,
+  computeGuestShare,
+  isShareOverrideFar,
   getPoolStage,
   getOrderNextAction,
   isOrderMessageType,
@@ -98,8 +100,7 @@ const orderOf = (r: ActResult): Order => (r as any).order;
   const drive = async (pairId: string, upTo: 'mode' | 'items' | 'quoted' | 'accepted' | 'paid' | 'placed') => {
     await OrderService.proposeHost(pairId, ua, A.id);
     await OrderService.acceptHost(pairId, ub);
-    await OrderService.chooseMode(pairId, ua, 'WITH_APP');
-    await OrderService.chooseMode(pairId, ub, 'WITH_APP');
+    await OrderService.offerGuarantee(pairId, ua); await OrderService.acceptOffer(pairId, ub);
     if (upTo === 'mode') return;
     await OrderService.sendItems(pairId, ub, items);
     if (upTo === 'items') return;
@@ -131,6 +132,37 @@ const orderOf = (r: ActResult): Order => (r as any).order;
     return r.ok && r.quote.guestShare === 115;
   })());
 
+  // ---------- computeGuestShare ----------
+  const sample = computeGuestShare(20, 200, 12, 35);
+  check('computeGuestShare sample (20, 200, 12, 35): guest 24, host 243, total 267', sample.guestShare === 24 && sample.hostShare === 243 && sample.total === 267, sample);
+  check('computeGuestShare exposes fees and proportion for the "how we calculated" card', sample.fees === 47 && Math.abs(sample.proportion - 20 / 220) < 1e-9, sample);
+  check('computeGuestShare otherFees are part of the fees', computeGuestShare(20, 200, 12, 35, 10).total === 277 && computeGuestShare(20, 200, 12, 35, 10).fees === 57);
+  let sumsOk = true, allInt = true;
+  let seed = 12345;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let i = 0; i < 5000; i++) {
+    const r = computeGuestShare(Math.floor(rnd() * 3000) + rnd(), Math.floor(rnd() * 3000), Math.floor(rnd() * 120) + rnd(), Math.floor(rnd() * 80), Math.floor(rnd() * 30));
+    if (r.guestShare + r.hostShare !== r.total) sumsOk = false;
+    if (![r.guestShare, r.hostShare, r.total].every(Number.isInteger) || r.guestShare < 0 || r.hostShare < 0) allInt = false;
+  }
+  check('computeGuestShare: guest + host always equals the total exactly (5000 random cases)', sumsOk);
+  check('computeGuestShare: whole rupees, never negative (5000 random cases)', allInt);
+  check('computeGuestShare: equal items split fees evenly', (() => { const r = computeGuestShare(100, 100, 10, 5); return r.guestShare === 108 && r.hostShare === 107 && r.total === 215; })());
+  check('computeGuestShare: rounding half up (1/3 of a rupee goes to the nearest rupee)', computeGuestShare(10, 20, 1, 0).guestShare === 10 && computeGuestShare(20, 10, 1, 0).guestShare === 21);
+  const z0 = computeGuestShare(0, 0, 0, 0);
+  check('computeGuestShare: all zero', z0.guestShare === 0 && z0.hostShare === 0 && z0.total === 0, z0);
+  const z1 = computeGuestShare(0, 0, 10, 5);
+  check('computeGuestShare: no items at all splits the fees in half', z1.guestShare + z1.hostShare === 15 && z1.guestShare === 8, z1);
+  const z2 = computeGuestShare(0, 100, 10, 5);
+  check('computeGuestShare: guest has no items -> guest pays 0', z2.guestShare === 0 && z2.hostShare === 115, z2);
+  const z3 = computeGuestShare(100, 0, 10, 5);
+  check('computeGuestShare: host has no items -> guest bears all fees', z3.guestShare === 115 && z3.hostShare === 0, z3);
+  const ng = computeGuestShare(-50, -10, -5, -2);
+  check('computeGuestShare: negative / NaN inputs count as 0', ng.total === 0 && computeGuestShare(NaN, 100, Infinity, 5).total === 105, ng);
+  check('isShareOverrideFar: small tweak is fine, big change warns', !isShareOverrideFar(100, 110) && isShareOverrideFar(100, 200) && !isShareOverrideFar(500, 560) && isShareOverrideFar(500, 700));
+  const qq = buildOrderQuote({ items: [{ name: 'Milk', qty: 1 }], unitPrices: [20], deliveryFee: 12, platformFee: 35, hostItemsTotal: 200 });
+  check('the quote uses the same function: guest 24, host 243, total 267', qq.ok && qq.quote.guestShare === 24 && qq.quote.hostShare === 243 && qq.quote.total === 267 && qq.quote.suggestedGuestShare === 24, qq);
+
   // ---------- 1. host agreement ----------
   const p1 = await mkPair();
   check('no order until started', (await OrderService.getView(p1.id, A.id)).ok && !(await OrderService.getView(p1.id, A.id) as any).view.order);
@@ -140,7 +172,7 @@ const orderOf = (r: ActResult): Order => (r as any).order;
   check('start creates HOST_PENDING with the request creator (ping owner) as default host',
     changed(s1) && orderOf(s1).status === 'HOST_PENDING' && orderOf(s1).hostProposal?.hostUserId === B.id && orderOf(s1).hostProposal?.proposedBy === null, s1);
   check('start is idempotent (one order, one host card)', !changed(await OrderService.start(p1.id, ub)) && (await cards(p1.id, 'order_host')).length === 1 && orderMemory.size === 1);
-  check('nothing unlocks before the host is locked: mode', code(await OrderService.chooseMode(p1.id, ua, 'WITH_APP')) === 409);
+  check('nothing unlocks before the host is locked: offer', code(await OrderService.offerGuarantee(p1.id, ua)) === 409);
   check('nothing unlocks before the host is locked: items', code(await OrderService.sendItems(p1.id, ub, items)) === 409);
   check('nothing unlocks before the host is locked: quote', code(await OrderService.sendQuote(p1.id, ua, quoteBody)) === 409);
   check('outsider cannot act', code(await OrderService.acceptHost(p1.id, uc)) === 403 && code(await OrderService.proposeHost(p1.id, uc, C.id)) === 403);
@@ -153,7 +185,7 @@ const orderOf = (r: ActResult): Order => (r as any).order;
   check('host still not locked', (await get(p1.id)).status === 'HOST_PENDING' && (await get(p1.id)).hostUserId === null);
   check('older host card is superseded', (await cards(p1.id, 'order_host')).filter((m) => (m.payload as any).state === 'superseded').length === 1);
   const acc = await OrderService.acceptHost(p1.id, ub);
-  check('B accepts: host = A, guest = B, MODE_PENDING', changed(acc) && orderOf(acc).hostUserId === A.id && orderOf(acc).guestUserId === B.id && orderOf(acc).status === 'MODE_PENDING', acc);
+  check('B accepts: host = A, guest = B, chat only (WITHOUT_APP) until a guarantee is offered and accepted', changed(acc) && orderOf(acc).hostUserId === A.id && orderOf(acc).guestUserId === B.id && orderOf(acc).status === 'WITHOUT_APP' && orderOf(acc).mode === 'WITHOUT_APP', acc);
   check('accepting again is idempotent', ok(await OrderService.acceptHost(p1.id, ub)) && !changed(await OrderService.acceptHost(p1.id, ub)));
   check('host cannot be changed once locked', code(await OrderService.proposeHost(p1.id, ub, B.id)) === 409);
   check('a mode card was posted', (await cards(p1.id, 'order_mode')).length === 1);
@@ -166,38 +198,135 @@ const orderOf = (r: ActResult): Order => (r as any).order;
   const p1c = await mkPair();
   await OrderService.proposeHost(p1c.id, ua, B.id);
   const agree = await OrderService.proposeHost(p1c.id, ub, B.id);
-  check('proposing what the partner proposed locks it', changed(agree) && orderOf(agree).status === 'MODE_PENDING' && orderOf(agree).hostUserId === B.id, agree);
+  check('proposing what the partner proposed locks it', changed(agree) && orderOf(agree).status === 'WITHOUT_APP' && orderOf(agree).hostUserId === B.id, agree);
 
-  // ---------- 2. mode ----------
-  check('choose mode must be WITH_APP or WITHOUT_APP', code(await OrderService.chooseMode(p1.id, ua, 'maybe')) === 400);
-  check('A picks With app: still waiting', changed(await OrderService.chooseMode(p1.id, ua, 'WITH_APP')) && (await get(p1.id)).status === 'MODE_PENDING');
-  const bView = await OrderService.getView(p1.id, B.id);
-  check("B cannot see A's pick before choosing", bView.ok && Object.keys(bView.view.order!.modeChoices).length === 0, bView);
-  check('next action for B is choose mode; for A it is nothing', getOrderNextAction((bView as any).view.order, B.id)?.key === 'choose_mode' && getOrderNextAction((await OrderService.getView(p1.id, A.id) as any).view.order, A.id) === null);
-  check('repeating my choice is idempotent', !changed(await OrderService.chooseMode(p1.id, ua, 'WITH_APP')));
-  const m1 = await OrderService.chooseMode(p1.id, ub, 'WITH_APP');
-  check('both With app -> ITEMS_REQUESTED', changed(m1) && orderOf(m1).status === 'ITEMS_REQUESTED' && orderOf(m1).mode === 'WITH_APP', m1);
-  check('mode is final: other choice rejected, same choice idempotent', code(await OrderService.chooseMode(p1.id, ub, 'WITHOUT_APP')) === 409 && !changed(await OrderService.chooseMode(p1.id, ub, 'WITH_APP')));
+  // ---------- 2. order type: guarantee is an offer ----------
+  const offerCards = async (id: string) => (await cards(id, 'order_mode')).map((m) => m.payload as any);
+  check('mode card is idle after the host is locked', (await offerCards(p1.id))[0]?.state === 'idle');
+  check('nobody can offer an unknown thing / outsider cannot offer', code(await OrderService.offerGuarantee(p1.id, uc)) === 403);
+  check('accept/decline with no offer: accept 409, decline no-op', code(await OrderService.acceptOffer(p1.id, ub)) === 409 && !changed(await OrderService.declineOffer(p1.id, ub)));
+  check('chat-only: guaranteed steps are closed', code(await OrderService.sendItems(p1.id, ub, items)) === 409 && code(await OrderService.cancel(p1.id, ua)) === 409);
 
-  // mismatch
+  // offer accepted
+  const o1 = await OrderService.offerGuarantee(p1.id, ua);
+  const expMs = new Date((orderOf(o1).offer as any).expiresAt).getTime() - Date.now();
+  check('A offers: pending offer by A, expires in about 10 minutes, status stays chat only',
+    changed(o1) && orderOf(o1).offer?.by === A.id && orderOf(o1).offer?.kind === 'guarantee' && orderOf(o1).status === 'WITHOUT_APP' && expMs > 9.5 * 60_000 && expMs <= 10 * 60_000, o1);
+  check('offer card is pending and the idle card became history', (await offerCards(p1.id)).filter((x) => x.state === 'pending').length === 1 && (await offerCards(p1.id)).filter((x) => x.state === 'superseded').length === 1);
+  check('repeating the offer is idempotent', !changed(await OrderService.offerGuarantee(p1.id, ua)));
+  check('the sender cannot accept or decline their own offer', code(await OrderService.acceptOffer(p1.id, ua)) === 403 && code(await OrderService.declineOffer(p1.id, ua)) === 403);
+  check('the chat is never blocked by a pending offer (messages still send)', (await ChatService.send(p1.id, ua, { type: 'text', text: 'hello' })).ok);
+  check('outsider cannot accept', code(await OrderService.acceptOffer(p1.id, uc)) === 403);
+  const m1 = await OrderService.acceptOffer(p1.id, ub);
+  check('B accepts -> ITEMS_REQUESTED, WITH_APP, guaranteeStarted', changed(m1) && orderOf(m1).status === 'ITEMS_REQUESTED' && orderOf(m1).mode === 'WITH_APP' && orderOf(m1).guaranteeStarted === true && !orderOf(m1).offer, m1);
+  check('offer card says accepted', (await offerCards(p1.id)).some((x) => x.state === 'accepted'));
+  check('accepting again is idempotent; offering again is a no-op', !changed(await OrderService.acceptOffer(p1.id, ub)) && !changed(await OrderService.offerGuarantee(p1.id, ua)));
+
+  // offer declined, then offered again by the other person and accepted
   const p2 = await mkPair();
   await OrderService.proposeHost(p2.id, ua, A.id); await OrderService.acceptHost(p2.id, ub);
-  await OrderService.chooseMode(p2.id, ua, 'WITH_APP');
-  const mm = await OrderService.chooseMode(p2.id, ub, 'WITHOUT_APP');
-  const mmNote = (await cards(p2.id, 'order_status')).pop();
-  check('different choices fall back to WITHOUT_APP', changed(mm) && orderOf(mm).status === 'WITHOUT_APP' && orderOf(mm).mode === 'WITHOUT_APP', mm);
-  check('the reason is in the order and in the chat',
-    !!orderOf(mm).modeNote && /chose differently/.test(orderOf(mm).modeNote!) && /chose differently/.test(mmNote?.text || '') && (mmNote?.text || '').includes(NO_GUARANTEE_NOTICE), mmNote);
-  const modeCard: any = (await cards(p2.id, 'order_mode'))[0].payload;
-  check('mode card shows both picks and the result', modeCard.result === 'WITHOUT_APP' && modeCard.choices[A.id] === 'WITH_APP' && modeCard.choices[B.id] === 'WITHOUT_APP' && modeCard.chosenBy.length === 2, modeCard);
-  check('guaranteed steps are closed in WITHOUT_APP', code(await OrderService.sendItems(p2.id, ub, items)) === 409 && code(await OrderService.cancel(p2.id, ua)) === 409);
-  // both without app
+  await OrderService.offerGuarantee(p2.id, ub);
+  const dec = await OrderService.declineOffer(p2.id, ua);
+  check('A declines: no offer, still chat only, card says declined', changed(dec) && !orderOf(dec).offer && orderOf(dec).status === 'WITHOUT_APP' && (await offerCards(p2.id)).some((x) => x.state === 'declined'), dec);
+  check('decline is idempotent', !changed(await OrderService.declineOffer(p2.id, ua)));
+  check('declined offer: guaranteed steps stay closed', code(await OrderService.sendItems(p2.id, ub, items)) === 409);
+  const re = await OrderService.offerGuarantee(p2.id, ua);
+  check('a declined offer can be sent again (by the other person this time)', changed(re) && orderOf(re).offer?.by === A.id && (await offerCards(p2.id)).filter((x) => x.state === 'pending').length === 1, re);
+  check('crossing offers: B offering while A\'s offer is pending = agreement', orderOf(await OrderService.offerGuarantee(p2.id, ub)).status === 'ITEMS_REQUESTED');
+
+  // offer ignored and expired
   const p3 = await mkPair();
   await OrderService.proposeHost(p3.id, ua, A.id); await OrderService.acceptHost(p3.id, ub);
-  await OrderService.chooseMode(p3.id, ua, 'WITHOUT_APP');
-  const w = await OrderService.chooseMode(p3.id, ub, 'WITHOUT_APP');
-  const wNote = (await cards(p3.id, 'order_status')).pop();
-  check('both Without app -> WITHOUT_APP with the exact notice', orderOf(w).status === 'WITHOUT_APP' && (wNote?.payload as any).text === NO_GUARANTEE_NOTICE, wNote);
+  await OrderService.offerGuarantee(p3.id, ua);
+  const view9 = await OrderService.getView(p3.id, B.id);
+  check('before expiry B sees the pending offer', view9.ok && view9.view.order!.offer?.by === A.id);
+  const sw0 = await OrderService.sweep(new Date(Date.now() + 9 * 60_000));
+  check('after 9 minutes the offer is still pending', sw0.offersExpired === 0 && !!(await get(p3.id)).offer);
+  const sw1 = await OrderService.sweep(new Date(Date.now() + 11 * 60_000));
+  check('after 11 minutes the sweeper expires it: back to no offer, chat only', sw1.offersExpired === 1 && !(await get(p3.id)).offer && (await get(p3.id)).status === 'WITHOUT_APP', sw1);
+  check('expired offer card is marked expired', (await offerCards(p3.id)).some((x) => x.state === 'expired'));
+  const re3 = await OrderService.offerGuarantee(p3.id, ua);
+  check('an expired offer can be sent again', changed(re3) && orderOf(re3).offer?.by === A.id, re3);
+  // lazy expiry: a late accept sees "expired", never starts the flow, and the offer is cleared
+  (orderMemory.get(p3.id)!.offer as any).expiresAt = new Date(Date.now() - 1000);
+  const late = await OrderService.acceptOffer(p3.id, ub);
+  check('accepting an expired offer is refused and clears it', code(late) === 409 && !(await get(p3.id)).offer && (await get(p3.id)).status === 'WITHOUT_APP', late);
+  const viewExp = (async () => { (orderMemory.get(p3.id)!).offer = { kind: 'guarantee', by: A.id, at: new Date(), expiresAt: new Date(Date.now() - 5) } as any; return OrderService.getView(p3.id, B.id); })();
+  check('an expired offer is already hidden from the view before the sweeper runs', ((await viewExp) as any).view.order.offer === null);
+  (orderMemory.get(p3.id)!).offer = null;
+
+  // never offered: chat only; no re-offer once a guaranteed flow has reached ITEMS_REQUESTED
+  const p3b = await mkPair();
+  await OrderService.proposeHost(p3b.id, ua, A.id); await OrderService.acceptHost(p3b.id, ub);
+  check('never offered = Without app (notice text unchanged)', (await get(p3b.id)).status === 'WITHOUT_APP' && NO_GUARANTEE_NOTICE.includes('No guarantee'));
+
+  // ---------- 2b. switching back needs both ----------
+  const ps = await mkPair();
+  await OrderService.proposeHost(ps.id, ua, A.id); await OrderService.acceptHost(ps.id, ub);
+  await OrderService.offerGuarantee(ps.id, ua); await OrderService.acceptOffer(ps.id, ub);
+  await OrderService.sendItems(ps.id, ub, items);
+  const sp = await OrderService.proposeSwitch(ps.id, ub);
+  check('B proposes chat only: pending switch, still guaranteed', changed(sp) && orderOf(sp).offer?.kind === 'switch' && orderOf(sp).offer?.by === B.id && orderOf(sp).status === 'ITEMS_REQUESTED' && orderOf(sp).mode === 'WITH_APP', sp);
+  check('the proposer cannot accept their own proposal', code(await OrderService.acceptOffer(ps.id, ub)) === 403);
+  check('offering a guarantee while a switch is pending changes nothing', !changed(await OrderService.offerGuarantee(ps.id, ua)));
+  const sd = await OrderService.declineOffer(ps.id, ua);
+  check('A declines the switch: guaranteed flow continues', changed(sd) && !orderOf(sd).offer && orderOf(sd).mode === 'WITH_APP' && orderOf(sd).status === 'ITEMS_REQUESTED', sd);
+  await OrderService.proposeSwitch(ps.id, ua);
+  const sa = await OrderService.acceptOffer(ps.id, ub);
+  check('B agrees to A\'s proposal: back to chat only, no refund needed', changed(sa) && orderOf(sa).status === 'WITHOUT_APP' && orderOf(sa).mode === 'WITHOUT_APP' && !orderOf(sa).offer && orderOf(sa).payment === null, sa);
+  check('items card is cancelled and a notice was posted', (await cards(ps.id, 'order_items')).every((m) => (m.payload as any).state === 'cancelled') && ((await cards(ps.id, 'order_status')).pop()?.payload as any).text.includes(NO_GUARANTEE_NOTICE));
+  check('after the guaranteed flow started, a new guarantee offer is not allowed', code(await OrderService.offerGuarantee(ps.id, ua)) === 409);
+  check('switching when already chat only is a no-op', !changed(await OrderService.proposeSwitch(ps.id, ua)));
+
+  // switch in every stage: QUOTED and ACCEPTED (collect pending)
+  for (const stage of ['quoted', 'accepted'] as const) {
+    const pq = await mkPair();
+    await drive(pq.id, stage);
+    await OrderService.proposeSwitch(pq.id, ua);
+    const r = await OrderService.acceptOffer(pq.id, ub);
+    check(`switch from ${stage}: chat only, quote and payment cleared`, changed(r) && orderOf(r).status === 'WITHOUT_APP' && orderOf(r).quote === null && (orderOf(r).payment === null), r);
+    check(`switch from ${stage}: quote card cancelled`, (await cards(pq.id, 'order_quote')).every((m) => (m.payload as any).state === 'cancelled'));
+  }
+
+  // switch when PAID: the money is refunded first
+  const pp = await mkPair();
+  await drive(pp.id, 'paid');
+  const heldBefore = (await get(pp.id)).payment!.amount;
+  check('PAID before the switch', (await get(pp.id)).status === 'PAID' && heldBefore > 0);
+  await OrderService.proposeSwitch(pp.id, ua);
+  check('PAID: nothing is refunded until the other person agrees', (await get(pp.id)).payment!.status === 'PAID');
+  const pr1 = await OrderService.acceptOffer(pp.id, ub);
+  check('PAID: agreement refunds the payment, then chat only', changed(pr1) && orderOf(pr1).status === 'WITHOUT_APP' && orderOf(pr1).payment!.status === 'REFUNDED' && !!orderOf(pr1).payment!.refundedAt && !orderOf(pr1).deadlines.orderPlaceBy, pr1);
+  check('PAID: payment card shows refunded, notice mentions the refund', (await cards(pp.id, 'order_payment')).every((m) => (m.payload as any).state === 'refunded') && /refunded/.test(((await cards(pp.id, 'order_status')).pop()?.payload as any).text));
+  check('PAID: the refund happens once (repeat accept is a no-op)', !changed(await OrderService.acceptOffer(pp.id, ub)));
+  // a failing provider changes nothing
+  const pf = await mkPair();
+  await drive(pf.id, 'paid');
+  await OrderService.proposeSwitch(pf.id, ub);
+  const prov = getPaymentProvider() as any;
+  const origRefund = prov.refund.bind(prov);
+  prov.refund = async () => ({ status: 'FAILED', error: 'down' });
+  const bad = await OrderService.acceptOffer(pf.id, ua);
+  prov.refund = origRefund;
+  check('refund failure: switch refused, still PAID and guaranteed, offer kept', code(bad) === 502 && (await get(pf.id)).status === 'PAID' && (await get(pf.id)).mode === 'WITH_APP' && !!(await get(pf.id)).offer, bad);
+  check('refund retry after the provider is back works', orderOf(await OrderService.acceptOffer(pf.id, ua)).payment!.status === 'REFUNDED');
+  // too late once placed
+  const pPlaced = await mkPair();
+  await drive(pPlaced.id, 'placed');
+  check('after ORDER_PLACED a switch cannot be proposed', code(await OrderService.proposeSwitch(pPlaced.id, ub)) === 409);
+  // placing the order closes a pending switch proposal
+  const pc = await mkPair();
+  await drive(pc.id, 'paid');
+  await OrderService.proposeSwitch(pc.id, ub);
+  await OrderService.markPlaced(pc.id, ua);
+  check('host placing the order closes the pending switch proposal', !(await get(pc.id)).offer && (await get(pc.id)).status === 'ORDER_PLACED');
+  check('a pending switch expires like an offer', await (async () => {
+    const px = await mkPair();
+    await drive(px.id, 'items');
+    await OrderService.proposeSwitch(px.id, ua);
+    const r = await OrderService.sweep(new Date(Date.now() + 11 * 60_000));
+    return r.offersExpired === 1 && !(await get(px.id)).offer && (await get(px.id)).mode === 'WITH_APP';
+  })());
 
   // ---------- 3. permissions + validation (guaranteed flow) ----------
   check('host cannot send items', code(await OrderService.sendItems(p1.id, ua, items)) === 403);
@@ -311,7 +440,7 @@ const orderOf = (r: ActResult): Order => (r as any).order;
   // ---------- 5b. amounts stay consistent when the suggestion is fractional ----------
   const p13 = await mkPair();
   await OrderService.proposeHost(p13.id, ua, A.id); await OrderService.acceptHost(p13.id, ub);
-  await OrderService.chooseMode(p13.id, ua, 'WITH_APP'); await OrderService.chooseMode(p13.id, ub, 'WITH_APP');
+  await OrderService.offerGuarantee(p13.id, ua); await OrderService.acceptOffer(p13.id, ub);
   await OrderService.sendItems(p13.id, ub, [{ name: 'Milk', qty: 1 }]);
   const fq = await OrderService.sendQuote(p13.id, ua, { unitPrices: [20], deliveryFee: 3, platformFee: 2, hostItemsTotal: 60 });
   check('fractional suggestion (21.25) is stored as a whole rupee', orderOf(fq).quote!.guestShare === 21 && orderOf(fq).quote!.suggestedGuestShare === 21 && orderOf(fq).quote!.total === 85 && orderOf(fq).quote!.hostShare === 64, orderOf(fq).quote);
@@ -391,13 +520,14 @@ const orderOf = (r: ActResult): Order => (r as any).order;
   const p4 = await mkPair();
   await drive(p4.id, 'paid');
   const payoutsBefore = getPaymentProvider().payouts.length;
+  const refundsBefore = getPaymentProvider().refunds.length;
   const base = Date.now();
   const s119 = await OrderService.sweep(new Date(base + 119 * 60_000));
   check('before the deadline nothing is refunded', s119.refunded === 0 && (await get(p4.id)).status === 'PAID');
   const s121 = await OrderService.sweep(new Date(base + 121 * 60_000));
   const o4 = await get(p4.id);
-  check('after ORDER_PLACE_DEADLINE_MIN the guest is refunded', s121.refunded === 1 && o4.status === 'REFUNDED' && o4.payment?.status === 'REFUNDED' && !!o4.payment?.refundedAt && getPaymentProvider().refunds.length === 1, { s121, o4: o4.status });
-  check('refunds are not repeated', (await OrderService.sweep(new Date(base + 500 * 60_000))).refunded === 0 && getPaymentProvider().refunds.length === 1);
+  check('after ORDER_PLACE_DEADLINE_MIN the guest is refunded', s121.refunded === 1 && o4.status === 'REFUNDED' && o4.payment?.status === 'REFUNDED' && !!o4.payment?.refundedAt && getPaymentProvider().refunds.length === refundsBefore + 1, { s121, o4: o4.status });
+  check('refunds are not repeated', (await OrderService.sweep(new Date(base + 500 * 60_000))).refunded === 0 && getPaymentProvider().refunds.length === refundsBefore + 1);
   check('host cannot place a refunded order', code(await OrderService.markPlaced(p4.id, ua)) === 409);
   check('refund notice posted', (await cards(p4.id, 'order_status')).some((m) => (m.payload as any).status === 'REFUNDED'));
   // a failing refund changes nothing and is retried
@@ -521,7 +651,7 @@ const orderOf = (r: ActResult): Order => (r as any).order;
     };
     const finish = async (pairId: string, upTo: 'placed' | 'released' = 'released') => {
       await OrderService.proposeHost(pairId, ud, D.id); await OrderService.acceptHost(pairId, ue);
-      await OrderService.chooseMode(pairId, ud, 'WITH_APP'); await OrderService.chooseMode(pairId, ue, 'WITH_APP');
+      await OrderService.offerGuarantee(pairId, ud); await OrderService.acceptOffer(pairId, ue);
       await OrderService.sendItems(pairId, ue, items); await OrderService.sendQuote(pairId, ud, quoteBody);
       await OrderService.acceptQuote(pairId, ue); await OrderService.pay(pairId, ue); await OrderService.simulatePayment(pairId, ue);
       await OrderService.markPlaced(pairId, ud);
@@ -605,7 +735,6 @@ const orderOf = (r: ActResult): Order => (r as any).order;
     check('rated through DoneSheet already: popup 1 is skipped', !e5 || e5.rating === false, e5);
     const wo = await mkDE();
     await OrderService.proposeHost(wo.id, ud, D.id); await OrderService.acceptHost(wo.id, ue);
-    await OrderService.chooseMode(wo.id, ud, 'WITHOUT_APP'); await OrderService.chooseMode(wo.id, ue, 'WITHOUT_APP');
     check('Without app: no popups', !(await pend(E)).some((x) => x.pairRequestId === wo.id) && (await OrderPromptService.submitRating(wo.id, ue, 5, '', [])).ok === false);
 
     // HTTP
@@ -656,10 +785,18 @@ const orderOf = (r: ActResult): Order => (r as any).order;
   const st = await call('POST', `/${p12.id}/start`, A.token);
   check('HTTP: start -> order HOST_PENDING', st.status === 200 && st.json.data.order.status === 'HOST_PENDING', st);
   check('HTTP: wrong user gets 403 and illegal step 409',
-    (await call('POST', `/${p12.id}/host/accept`, C.token)).status === 403 && (await call('POST', `/${p12.id}/mode`, A.token, { mode: 'WITH_APP' })).status === 409);
-  check('HTTP: accept host -> MODE_PENDING', (await call('POST', `/${p12.id}/host/accept`, B.token)).json.data.order.status === 'MODE_PENDING');
-  const mv = await call('POST', `/${p12.id}/mode`, A.token, { mode: 'WITH_APP' });
-  check("HTTP: partner's pick is hidden while the vote is open", mv.json.data.order.modeChoices[A.id] === 'WITH_APP' && !(B.id in mv.json.data.order.modeChoices));
+    (await call('POST', `/${p12.id}/host/accept`, C.token)).status === 403 && (await call('POST', `/${p12.id}/mode/offer`, A.token)).status === 409);
+  check('HTTP: accept host -> WITHOUT_APP (chat only)', (await call('POST', `/${p12.id}/host/accept`, B.token)).json.data.order.status === 'WITHOUT_APP');
+  const mv = await call('POST', `/${p12.id}/mode/offer`, A.token);
+  check('HTTP: offer -> pending offer by A', mv.status === 200 && mv.json.data.order.offer.by === A.id && mv.json.data.order.status === 'WITHOUT_APP', mv);
+  check('HTTP: sender cannot accept (403), outsider 403', (await call('POST', `/${p12.id}/mode/accept`, A.token)).status === 403 && (await call('POST', `/${p12.id}/mode/accept`, C.token)).status === 403);
+  const mdec = await call('POST', `/${p12.id}/mode/decline`, B.token);
+  check('HTTP: decline clears the offer', mdec.status === 200 && mdec.json.data.order.offer === null);
+  await call('POST', `/${p12.id}/mode/offer`, B.token);
+  const macc = await call('POST', `/${p12.id}/mode/accept`, A.token);
+  check('HTTP: accept -> ITEMS_REQUESTED', macc.status === 200 && macc.json.data.order.status === 'ITEMS_REQUESTED' && macc.json.data.order.mode === 'WITH_APP', macc);
+  const msw = await call('POST', `/${p12.id}/mode/switch`, A.token);
+  check('HTTP: switch proposal -> pending switch', msw.status === 200 && msw.json.data.order.offer.kind === 'switch', msw);
   const ghost = await call('GET', `/${new mongoose.Types.ObjectId().toString()}`, A.token);
   check('HTTP: unknown pair -> 403 (no existence leak)', ghost.status === 403, ghost);
   const sims = await call('POST', `/${p12.id}/dev/simulate-payment`, B.token);

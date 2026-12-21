@@ -32,6 +32,7 @@ type PreviewMessageInput = {
   deletedAt?: string | Date | null;
   createdAt: string | Date;
   suppressed?: boolean;
+  visibleTo?: string[] | null;
 };
 
 function enrichPairForUser(
@@ -50,6 +51,7 @@ function enrichPairForUser(
 
   for (const m of pairMessages) {
     if (m.suppressed && m.senderId !== userId) continue;
+    if (m.visibleTo && !m.visibleTo.includes(userId)) continue;
     const msgTime = new Date(m.createdAt).getTime();
     if (!lastMessageAt || msgTime >= new Date(lastMessageAt).getTime()) {
       lastMessageAt = m.createdAt;
@@ -138,6 +140,14 @@ export class PairService {
     }
 
     return inMemoryPairRequests.find((r) => r.id === requestId) || null;
+  }
+
+  /** True while somebody's request for this ping is waiting for the owner's answer. */
+  static async hasPendingForPing(pingId: string): Promise<boolean> {
+    if (isMongoConnected() && mongoose.Types.ObjectId.isValid(pingId)) {
+      return !!(await PairRequestModel.exists({ pingId, status: 'pending' }));
+    }
+    return inMemoryPairRequests.some((r) => r.pingId === pingId && r.status === 'pending');
   }
 
   /**
@@ -266,7 +276,7 @@ export class PairService {
           const allMsgs = await ChatMessageModel.find({
             pairRequestId: { $in: pairIds },
           })
-            .select('pairRequestId senderId text type deletedAt createdAt suppressed payload.total payload.label payload.amount payload.text payload.caption')
+            .select('pairRequestId senderId text type deletedAt createdAt suppressed visibleTo payload.total payload.label payload.amount payload.text payload.caption')
             .lean();
 
           for (const m of allMsgs as any[]) {
@@ -280,6 +290,7 @@ export class PairService {
               deletedAt: m.deletedAt,
               createdAt: m.createdAt,
               suppressed: m.suppressed,
+              visibleTo: m.visibleTo,
             });
             msgsByPair.set(pid, arr);
           }

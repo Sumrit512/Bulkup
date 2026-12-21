@@ -66,8 +66,11 @@ const action = (path: string, handler: Handler) =>
 action('start', (id, u) => OrderService.start(id, u));
 action('host/propose', (id, u, b) => OrderService.proposeHost(id, u, b.hostUserId));
 action('host/accept', (id, u) => OrderService.acceptHost(id, u));
-action('mode', (id, u, b) => OrderService.chooseMode(id, u, b.mode));
-action('items', (id, u, b) => OrderService.sendItems(id, u, b.items));
+action('mode/offer', (id, u) => OrderService.offerGuarantee(id, u));
+action('mode/switch', (id, u) => OrderService.proposeSwitch(id, u));
+action('mode/accept', (id, u) => OrderService.acceptOffer(id, u));
+action('mode/decline', (id, u) => OrderService.declineOffer(id, u));
+action('items', (id, u, b) => OrderService.sendItems(id, u, b.items, b.note));
 action('quote', (id, u, b) => OrderService.sendQuote(id, u, b));
 action('quote/accept', (id, u) => OrderService.acceptQuote(id, u));
 action('quote/reject', (id, u, b) => OrderService.rejectQuote(id, u, b.reason));

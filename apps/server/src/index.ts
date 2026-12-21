@@ -10,6 +10,7 @@ import pingRoutes from './routes/pingRoutes';
 import pairRoutes from './routes/pairRoutes';
 import orderRoutes from './routes/orderRoutes';
 import { OrderService } from './services/orderService';
+import { RequestExpiryService } from './services/requestExpiryService';
 import { WhatsAppService } from './services/whatsappService';
 import { SocketService } from './services/socketService';
 import { PairService } from './services/pairService';
@@ -81,6 +82,7 @@ async function start() {
   });
 
   OrderService.startSweeper(); // auto refund / auto release timers
+  RequestExpiryService.start(); // unmatched requests expire
 
   const server = httpServer.listen(PORT, () => {
     console.log(`\n🚀 [${APP_CONFIG.appName} Backend] running on http://localhost:${PORT}`);

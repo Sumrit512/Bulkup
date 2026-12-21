@@ -13,6 +13,7 @@ import { isMongoConnected } from '../config/db';
 import { calculateDistanceMeters, generateOffsetCoord } from '../utils/geo';
 import { PairService } from './pairService';
 import { SocketService } from './socketService';
+import { requestExpiryMinutes } from './requestExpiryService';
 import crypto from 'crypto';
 
 // In-memory store fallback for zero-configuration instant development
@@ -52,6 +53,8 @@ export class PingService {
           },
           status: 'active',
           expiresAt: { $gt: now },
+          // pings whose search window ended are out of matching even before the sweep marks them expired
+          $or: [{ searchExpiresAt: null }, { searchExpiresAt: { $exists: false } }, { searchExpiresAt: { $gt: now } }],
         };
 
         if (platform) {
@@ -99,6 +102,7 @@ export class PingService {
       .filter((p) => {
         if (p.status !== 'active') return false;
         if (new Date(p.expiresAt) <= now) return false;
+        if (p.searchExpiresAt && new Date(p.searchExpiresAt) <= now) return false;
         if (platform && p.platform !== platform) return false;
         if (excludeUserId && p.userId === excludeUserId) return false;
 
@@ -180,6 +184,8 @@ export class PingService {
       status: 'active',
       isDemo,
       expiresAt,
+      // demo / seeded pings are never auto-expired
+      ...(isDemo ? {} : { searchExpiresAt: new Date(Date.now() + requestExpiryMinutes() * 60 * 1000) }),
       createdAt: new Date(),
     };
 
@@ -479,6 +485,32 @@ export class PingService {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Mark active pings whose search window ended as 'expired' and return them. Only status 'active' can expire, so a ping that
+   * was paired (or cancelled) in the meantime is left alone: the Mongo update is conditional on status. `skip` lets the caller
+   * keep pings that still have a request waiting for the owner's answer.
+   */
+  static async expireDueSearches(now: Date, skip: (pingId: string) => Promise<boolean>): Promise<Ping[]> {
+    const out: Ping[] = [];
+    if (isMongoConnected()) {
+      const docs: any[] = await PingModel.find({ status: 'active', searchExpiresAt: { $lte: now } }).lean();
+      for (const d of docs) {
+        const id = d._id.toString();
+        if (await skip(id)) continue;
+        const res = await PingModel.updateOne({ _id: d._id, status: 'active' }, { $set: { status: 'expired' } });
+        if (res.modifiedCount > 0) out.push({ ...d, id, status: 'expired' });
+      }
+      return out;
+    }
+    for (const p of inMemoryPings) {
+      if (p.status !== 'active' || !p.searchExpiresAt || new Date(p.searchExpiresAt) > now) continue;
+      if (await skip(p.id)) continue;
+      p.status = 'expired';
+      out.push({ ...p });
+    }
+    return out;
   }
 
   static async getActiveUserPlatforms(userId: string): Promise<Platform[]> {

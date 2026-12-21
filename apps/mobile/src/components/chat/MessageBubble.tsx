@@ -10,6 +10,7 @@ import { UpiCard } from './cards/UpiCard';
 import { StatusCard } from './cards/StatusCard';
 import { SplitCard } from './cards/SplitCard';
 import { ImageCard } from './cards/ImageCard';
+import { ReviewCard } from './cards/ReviewCard';
 import { OrderMessageCard } from './order/OrderMessageCard';
 import { isOrderMessageType } from '@bulkup/shared';
 import { formatTime, previewText } from './utils';
@@ -34,7 +35,7 @@ interface Props {
   onJumpTo: (messageId: string) => void;
 }
 
-const CARD_TYPES = ['items', 'location', 'upi', 'status', 'split', 'image'];
+const CARD_TYPES = ['items', 'location', 'upi', 'status', 'split', 'image', 'review'];
 
 export const MessageBubble: React.FC<Props> = React.memo(
   ({ message, mine, myId, firstInGroup, lastInGroup, partnerName, replyTarget, animateIn, onReply, onLongPress, onRetry, onJumpTo }) => {
@@ -104,6 +105,8 @@ export const MessageBubble: React.FC<Props> = React.memo(
             return <StatusCard {...common} />;
           case 'split':
             return <SplitCard {...common} myId={myId} />;
+          case 'review':
+            return <ReviewCard {...common} />;
           case 'image':
             return <ImageCard {...common} onLongPress={() => onLongPress(message)} />;
         }

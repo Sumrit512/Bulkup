@@ -14,6 +14,14 @@ const mix = (fg: string, bg: string, a: number) => {
   const f = fg.replace('#', ''), g = bg.replace('#', '');
   return '#' + [0, 2, 4].map((i) => Math.round(parseInt(f.slice(i, i + 2), 16) * a + parseInt(g.slice(i, i + 2), 16) * (1 - a)).toString(16).padStart(2, '0')).join('');
 };
+/** Composite an rgba() token over a hex background. */
+const over = (rgba: string, bg: string) => {
+  const m = rgba.match(/rgba?\(([^)]+)\)/);
+  if (!m) return rgba;
+  const [r, g, b, a = '1'] = m[1].split(',').map((x) => x.trim());
+  const hex = '#' + [r, g, b].map((x) => Number(x).toString(16).padStart(2, '0')).join('');
+  return mix(hex, bg, Number(a));
+};
 let bad = 0;
 const row = (label: string, r: number, min: number) => {
   const ok = r >= min;
@@ -35,6 +43,24 @@ for (const mode of ['dark', 'light'] as ThemeMode[]) {
     console.log(' ', row('read tick on card', ratio(c.tickReadCard, c.surface), 3));
     console.log(' ', row('grey tick on card', ratio(c.textMuted, c.surface), 3));
     console.log(' ', row('online green on background', ratio(c.online, c.background), 3));
+    // order flow (cards, tiles, chips, buttons)
+    const tile = over(c.sageSurface, c.surface);
+    console.log(' ', row('order: textPrimary on selected tile (sageSurface over surface)', ratio(c.textPrimary, tile), 4.5));
+    console.log(' ', row('order: textSecondary on selected tile', ratio(c.textSecondary, tile), 4.5));
+    console.log(' ', row('order: accentText on card (chips, expand links)', ratio(c.accentText, c.surface), 4.5));
+    console.log(' ', row('order: buttonText on bubbleOwn (solid button, avatar, step tick)', ratio(c.buttonText, c.bubbleOwn), 4.5));
+    console.log(' ', row('order: online green text on card (guaranteed chip)', ratio(c.online, c.surface), 4.5));
+    console.log(' ', row('order: online green icon on selected tile', ratio(c.online, tile), 3));
+    console.log(' ', row('order: amber (status.pending) icon on card', ratio(c.status.pending, c.surface), 3));
+    console.log(' ', row('order: declined red text on card', ratio(c.status.declined, c.surface), 4.5));
+    console.log(' ', row('order: textSecondary on card', ratio(c.textSecondary, c.surface), 4.5));
+    console.log(' ', row('order: textMuted on card', ratio(c.textMuted, c.surface), 4.5));
+    console.log(' ', row('order: online green text on the sage tint (bar, protected row)', ratio(c.online, tile), 3));
+    // profile: rating bars, stars, badges, tags
+    console.log(' ', row('profile: star-bar fill (accentText) on its track (surfaceLight)', ratio(c.accentText, c.surfaceLight), 3));
+    console.log(' ', row('profile: badge icon (accentText) on the sage tint', ratio(c.accentText, tile), 3));
+    console.log(' ', row('profile: textPrimary on tag / badge pill (sage tint)', ratio(c.textPrimary, tile), 4.5));
+    console.log(' ', row('profile: textMuted on card (counts, dates)', ratio(c.textMuted, c.surface), 4.5));
   }
 }
 console.log(`\nlight-mode neutral backgrounds identical across platforms: ${bgs.size === 1}`);

@@ -5,6 +5,7 @@
 
 export const ORDER_STATUSES = [
   'HOST_PENDING',
+  /** Legacy: orders created before guarantee became an offer. Treated like WITHOUT_APP. New orders never use it. */
   'MODE_PENDING',
   'WITHOUT_APP',
   'ITEMS_REQUESTED',
@@ -41,6 +42,8 @@ export const ORDER_DEFAULTS = {
   orderPlaceDeadlineMin: 120,
   /** Host confirmed receipt and the guest stays silent for this many hours: auto release. */
   autoReleaseHours: 24,
+  /** A pending guarantee offer (or switch-back proposal) that nobody answers expires after this many minutes. */
+  offerExpiryMin: 10,
 } as const;
 
 export const ORDER_LIMITS = {
@@ -53,12 +56,15 @@ export const ORDER_LIMITS = {
   maxReason: 200,
 } as const;
 
+/** Steps shown in the order header, in order. */
+export const ORDER_STEPS = ['Host', 'Order type', 'Items', 'Quote', 'Pay', 'Delivery'] as const;
+
 export const NO_GUARANTEE_NOTICE = 'No guarantee from us. Share UPI and pay at your own risk.';
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   HOST_PENDING: 'Choosing host',
-  MODE_PENDING: 'Choosing order type',
-  WITHOUT_APP: 'Without app (no guarantee)',
+  MODE_PENDING: 'Chat only (no guarantee)',
+  WITHOUT_APP: 'Chat only (no guarantee)',
   ITEMS_REQUESTED: 'Waiting for items / quote',
   QUOTED: 'Quote sent',
   ACCEPTED: 'Quote accepted, payment due',
@@ -139,6 +145,15 @@ export interface OrderEvent {
   note?: string;
 }
 
+export interface OrderOffer {
+  /** 'guarantee': start the guaranteed flow. 'switch': go back to chat only (needs both people). */
+  kind: 'guarantee' | 'switch';
+  /** The person who sent it. The other person answers. */
+  by: string;
+  at: string | Date;
+  expiresAt: string | Date;
+}
+
 export interface OrderHostProposal {
   hostUserId: string;
   /** null = the default suggestion made by the system. */
@@ -154,15 +169,24 @@ export interface Order {
   guestUserId: string | null;
   hostProposal: OrderHostProposal | null;
   mode: OrderMode | null;
+  /** Legacy (the old "both pick" vote). Always empty for new orders. */
   modeChoices: Record<string, OrderMode>;
   modeNote?: string | null;
+  /** An open question about the order type: a guarantee offer, or a proposal to switch back to chat only. */
+  offer?: OrderOffer | null;
+  /** True once the guaranteed flow started (ITEMS_REQUESTED reached). A new guarantee offer is not allowed after that. */
+  guaranteeStarted?: boolean;
   status: OrderStatus;
   items: OrderItem[];
+  /** One optional note for the whole list ("deliver after 6"). */
+  itemsNote?: string | null;
   itemsRound: number;
   rejectReason?: string | null;
   quote: OrderQuote | null;
   payment: OrderPayment | null;
   deadlines: {
+    /** Optional payment window: when set, the pay card shows a countdown. The server does not set it today. */
+    payBy?: string | Date | null;
     orderPlaceBy?: string | Date | null;
     autoReleaseAt?: string | Date | null;
   };
@@ -243,21 +267,29 @@ export interface OrderHostCardPayload extends OrderCardBase {
   state: 'proposed' | 'accepted' | 'superseded';
 }
 export interface OrderModeCardPayload extends OrderCardBase {
-  /** Only filled once both have chosen (nobody sees the other's pick early). */
-  choices: Record<string, OrderMode>;
-  /** Who has chosen so far. */
-  chosenBy: string[];
-  result: OrderMode | null;
+  /** 'offer': the guarantee offer card. 'switch': a proposal to go back to chat only. */
+  kind?: 'offer' | 'switch';
+  /** idle: nobody offered yet. pending: waiting for an answer. Older cards (before offers) have no state. */
+  state?: 'idle' | 'pending' | 'accepted' | 'declined' | 'expired' | 'superseded';
+  offeredBy?: string | null;
+  expiresAt?: string | Date | null;
+  /** The payment was refunded as part of an accepted switch. */
+  refunded?: boolean;
+  // Legacy fields of the old vote card.
+  choices?: Record<string, OrderMode>;
+  chosenBy?: string[];
+  result?: OrderMode | null;
   reason?: string | null;
 }
 export interface OrderItemsCardPayload extends OrderCardBase {
   items: OrderItem[];
+  note?: string | null;
   round: number;
-  state: 'sent' | 'quoted' | 'rejected' | 'superseded';
+  state: 'sent' | 'quoted' | 'rejected' | 'superseded' | 'cancelled';
 }
 export interface OrderQuoteCardPayload extends OrderCardBase {
   quote: OrderQuote;
-  state: 'pending' | 'accepted' | 'rejected' | 'superseded';
+  state: 'pending' | 'accepted' | 'rejected' | 'superseded' | 'cancelled';
   rejectReason?: string | null;
 }
 export interface OrderPaymentCardPayload extends OrderCardBase {
@@ -302,11 +334,55 @@ export function orderRoleOf(order: Pick<Order, 'hostUserId' | 'guestUserId'> | n
   return 'none';
 }
 
-/** Guest pays their items plus a share of the fees in proportion to the items each person ordered. */
-export function suggestGuestShare(guestItemsTotal: number, hostItemsTotal: number, fees: number): number {
-  const itemsSum = guestItemsTotal + hostItemsTotal;
-  const feeShare = itemsSum > 0 ? (fees * guestItemsTotal) / itemsSum : fees / 2;
-  return round2(guestItemsTotal + feeShare);
+const clean = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0);
+
+export interface GuestShareResult {
+  /** Whole rupees. What the guest pays. */
+  guestShare: number;
+  /** Whole rupees. total - guestShare, so the two always add up to the total exactly. */
+  hostShare: number;
+  /** Whole rupees: everything that was bought, items and fees. */
+  total: number;
+  /** delivery + platform + other fees, before splitting. */
+  fees: number;
+  /** Guest items / (guest items + host items). 0.5 when both are zero. */
+  proportion: number;
+  /** The guest's items plus their share of the fees, before rounding. */
+  rawGuestShare: number;
+}
+
+/**
+ * THE one place the split is calculated. The quote form preview, the quote card, the QR amount, the amount held and the payout
+ * all read this (through the quote), so they can never disagree.
+ *
+ *   guestShare = round(guestItems + fees * guestItems / (guestItems + hostItems))
+ *   hostShare  = total - guestShare
+ *
+ * Negative or non-numeric inputs count as 0. With no items at all the fees are split half and half.
+ * Example: guest 20, host 200, delivery 12, platform 35 -> guest 24, host 243, total 267.
+ */
+export function computeGuestShare(
+  guestItemsTotal: number,
+  hostItemsTotal: number,
+  deliveryFee: number,
+  platformFee: number,
+  otherFees = 0
+): GuestShareResult {
+  const g = clean(guestItemsTotal);
+  const h = clean(hostItemsTotal);
+  const fees = clean(deliveryFee) + clean(platformFee) + clean(otherFees);
+  const sum = g + h;
+  const proportion = sum > 0 ? g / sum : 0.5;
+  const rawGuestShare = g + fees * proportion;
+  const total = Math.round(g + h + fees);
+  const guestShare = Math.min(total, Math.max(0, Math.round(rawGuestShare)));
+  return { guestShare, hostShare: total - guestShare, total, fees: round2(fees), proportion, rawGuestShare: round2(rawGuestShare) };
+}
+
+/** True when a host-typed share is far from the suggestion: more than Rs 20 and more than 25% off. Used for a warning only. */
+export function isShareOverrideFar(suggested: number, override: number): boolean {
+  const diff = Math.abs(override - suggested);
+  return diff > 20 && diff > 0.25 * Math.max(suggested, 1);
 }
 
 export interface QuoteInput {
@@ -348,10 +424,11 @@ export function buildOrderQuote(input: QuoteInput): { ok: true; quote: OrderQuot
   const deliveryFee = round2(input.deliveryFee);
   const platformFee = round2(input.platformFee);
   const hostItems = round2(hostItemsTotal);
-  const total = round2(guestItems + hostItems + deliveryFee + platformFee);
   // The guest share is a whole rupee, decided here once. The quote card, the QR amount, the held amount and the
   // payout all read this same number, so they can never disagree.
-  const suggested = Math.min(Math.round(suggestGuestShare(guestItems, hostItems, deliveryFee + platformFee)), Math.floor(total));
+  const split = computeGuestShare(guestItems, hostItems, deliveryFee, platformFee);
+  const total = split.total;
+  const suggested = split.guestShare;
 
   let guestShare = suggested;
   let edited = false;
@@ -371,7 +448,7 @@ export function buildOrderQuote(input: QuoteInput): { ok: true; quote: OrderQuot
       platformFee,
       hostItemsTotal: hostItems,
       guestShare,
-      hostShare: round2(total - guestShare),
+      hostShare: total - guestShare,
       total,
       suggestedGuestShare: suggested,
       edited,
@@ -395,7 +472,6 @@ export function buildUpiUri(p: { vpa: string; name: string; amount: number; note
 export type OrderNextActionKey =
   | 'choose_host'
   | 'accept_host'
-  | 'choose_mode'
   | 'send_items'
   | 'send_quote'
   | 'respond_quote'
@@ -419,8 +495,6 @@ export function getOrderNextAction(order: Order | null, userId: string): OrderNe
       if (p && p.proposedBy !== userId) return { key: 'accept_host', label: 'Choose host' };
       return p && p.proposedBy === userId ? null : { key: 'choose_host', label: 'Choose host' };
     }
-    case 'MODE_PENDING':
-      return order.modeChoices[userId] ? null : { key: 'choose_mode', label: 'Choose order type' };
     case 'ITEMS_REQUESTED':
       if (role === 'guest') return { key: 'send_items', label: order.items.length ? 'Update items' : 'Send items' };
       return order.items.length ? { key: 'send_quote', label: 'Send quote' } : null;
@@ -448,8 +522,6 @@ export function orderWaitingText(order: Order | null, userId: string, partnerNam
   switch (order.status) {
     case 'HOST_PENDING':
       return `Waiting for ${partnerName} to accept the host`;
-    case 'MODE_PENDING':
-      return `Waiting for ${partnerName} to choose`;
     case 'ITEMS_REQUESTED':
       return orderRoleOf(order, userId) === 'host' ? `Waiting for ${partnerName} to send items` : null;
     case 'QUOTED':
@@ -464,5 +536,56 @@ export function orderWaitingText(order: Order | null, userId: string, partnerNam
       return `Waiting for ${partnerName} to confirm receipt`;
     default:
       return null;
+  }
+}
+
+// ---------- order type: guarantee offer and switching back ----------
+
+/** Statuses in which a guarantee can be offered (the host is locked and the guaranteed flow has not started). */
+const OFFERABLE: OrderStatus[] = ['MODE_PENDING', 'WITHOUT_APP'];
+/** Statuses in which both people can agree to go back to chat only. After the order is placed it is too late. */
+export const ORDER_SWITCHABLE: OrderStatus[] = ['ITEMS_REQUESTED', 'QUOTED', 'ACCEPTED', 'PAID'];
+
+/** The open offer, or null when there is none or it has expired (the server also clears it on its next pass). */
+export function activeOffer(order: Pick<Order, 'offer'> | null, now: Date | number = Date.now()): OrderOffer | null {
+  const o = order?.offer;
+  if (!o) return null;
+  const t = typeof now === 'number' ? now : now.getTime();
+  return new Date(o.expiresAt as any).getTime() > t ? o : null;
+}
+
+/** Can somebody send a "Use CartPool guarantee" offer right now? */
+export function canOfferGuarantee(order: Order | null): boolean {
+  return !!order && !!order.hostUserId && OFFERABLE.includes(order.status) && !order.guaranteeStarted;
+}
+
+/** Can somebody propose going back to chat only? */
+export function canProposeSwitch(order: Order | null): boolean {
+  return !!order && ORDER_SWITCHABLE.includes(order.status);
+}
+
+/** Which of the six header steps is current (0-5), or 6 when everything is done. Steps before the index are done. */
+export function getOrderStep(order: Order | null): number {
+  if (!order || order.status === 'HOST_PENDING') return 0;
+  switch (order.status) {
+    case 'MODE_PENDING':
+    case 'WITHOUT_APP':
+      return 1;
+    case 'ITEMS_REQUESTED':
+      return 2;
+    case 'QUOTED':
+      return 3;
+    case 'ACCEPTED':
+      return 4;
+    case 'PAID':
+    case 'ORDER_PLACED':
+    case 'HOST_RECEIVED':
+    case 'GUEST_RECEIVED':
+    case 'DISPUTED':
+      return 5;
+    case 'RELEASED':
+      return 6;
+    default:
+      return 0;
   }
 }
